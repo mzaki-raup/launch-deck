@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0014
+Features : FEAT-0015
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -306,6 +306,18 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** Changes the release-asset contract (ADR-021) before any release exists, which is the only time it is free: once the M5 updater ships, renaming an asset breaks every installed copy. Windows file names ignore case, so `Stop-Process -Name launchdeck` and the single-instance mutex are unaffected; release download URLs do not ignore case. Verified: the leftover grep excluded only `docs/CHANGELOG.md`, the ledger's own history and ADR-021's amendment note.
 
 ---
+
+### FEAT-0014 · The Launch Deck icon on the exe, the tray and the README
+- **State:** Completed · **Spec:** docs/DESIGN.md §5.5 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
+- **Depends on:** FEAT-0005
+- [x] The owner's 512 px PNG moved to `assets/icon/launchdeck.png`; `scripts/make-icons.py` builds `LaunchDeck.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256 px; the margin cropped, sizes ≤ 32 px lightly sharpened), `launchdeck-128.png` and `LaunchDeck.res`
+- [x] `LaunchDeck.exe` carries the icon as resource 1 (`apps/launchdeck/build.rs`, Windows MSVC only)
+- [x] The tray loads it at the small-icon size for the DPI, falling back to the stock icon
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: the release exe's icon loads at 16, 20, 24, 32 and 256 px from the file; the running agent showed the new icon in the tray (screenshot at 100 % scaling)
+- [x] Docs: DESIGN §5.5 · README · CHANGELOG
+- **Notes:** Asked for by the owner on 2026-12-14. At 16 and 20 px the artwork reads as a colourful tile, and its small glyphs only show from 32 px; a simplified small-size drawing would be the owner's call. Not checked: the tray at 150 % and 200 % scaling.
 
 ## Backlog
 

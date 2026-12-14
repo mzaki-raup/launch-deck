@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/launchdeck-128.png" width="128" height="128" alt="Launch Deck icon"></p>
+
 # Launch Deck
 
 Launch Deck is a portable, tray-resident automation utility for Windows,

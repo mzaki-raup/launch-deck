@@ -23,13 +23,15 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetCursorPos,
-    GetMessageW, GetWindowLongPtrW, HMENU, IDI_APPLICATION, IsWindow, LoadIconW,
-    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NULL,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU, IDI_APPLICATION,
+    IMAGE_ICON, IsWindow, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MB_ICONINFORMATION, MB_OK,
+    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MessageBoxW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NCCREATE,
+    WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -203,13 +205,46 @@ fn add_icon(hwnd: HWND, tooltip: &str, modify: bool) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
-    // SAFETY: a stock icon, no module needed. Real icons arrive with M3.
-    data.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+    let own_icon = load_app_icon();
+    data.hIcon = match own_icon {
+        Some(icon) => icon,
+        // SAFETY: a stock icon, no module needed; only if the exe has no icon resource.
+        None => unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default(),
+    };
     let tip: Vec<u16> = tooltip.encode_utf16().take(data.szTip.len() - 1).collect();
     data.szTip[..tip.len()].copy_from_slice(&tip);
     let op = if modify { NIM_MODIFY } else { NIM_ADD };
     // SAFETY: a fully initialised struct for our own window.
-    unsafe { Shell_NotifyIconW(op, &data) }.as_bool()
+    let done = unsafe { Shell_NotifyIconW(op, &data) }.as_bool();
+    if let Some(icon) = own_icon {
+        // SAFETY: the shell keeps its own copy of the icon, so ours can go.
+        let _ = unsafe { DestroyIcon(icon) };
+    }
+    done
+}
+
+/// The exe's own icon (resource id 1, linked from assets/icon/LaunchDeck.res)
+/// at the small-icon size for the current DPI, so the tray gets the 16, 20, 24
+/// or 32 px image instead of a scaled one.
+fn load_app_icon() -> Option<HICON> {
+    // SAFETY: GetSystemMetrics has no preconditions.
+    let (cx, cy) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    // SAFETY: GetModuleHandleW(None) returns this exe's module.
+    let module = unsafe { GetModuleHandleW(None) }.ok()?;
+    // SAFETY: an integer resource id passed as MAKEINTRESOURCE; LoadImageW
+    // returns an icon the caller destroys (no LR_SHARED).
+    let handle = unsafe {
+        LoadImageW(
+            Some(module.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+    }
+    .ok()?;
+    Some(HICON(handle.0))
 }
 
 fn tooltip_text(state: &State) -> String {

@@ -1,0 +1,2 @@
+// The exe icon. Resource id 1 is what the tray loads.
+1 ICON "LaunchDeck.ico"
