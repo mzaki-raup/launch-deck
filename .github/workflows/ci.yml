@@ -1,0 +1,159 @@
+name: CI
+
+# The public mirror's gate (ADR-018, ADR-021, docs/CI-CD.md). It runs the same
+# checks as .forgejo/workflows/ci.yml, so a contributor who only has GitHub
+# still gets a full verdict on a pull request, plus one check the Forgejo
+# runner cannot make: clippy and tests on Linux for every crate that must stay
+# platform-agnostic (.claude/rules/rust.md).
+#
+# It runs on every branch. Branches reach GitHub because origin carries GitHub
+# as a second push URL (docs/CI-CD.md), so this verdict is there before the
+# merge as well as after it.
+#
+# Unlike the Forgejo workflows this one uses published actions: it runs on
+# GitHub-hosted runners, which have Node and reach the action registry.
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    # Forgejo Actions also reads .github/workflows. These jobs are GitHub-only,
+    # so skip them anywhere else rather than failing on the first `uses:`
+    # (the Forgejo runner cannot fetch actions - forgejo#2809).
+    if: github.server_url == 'https://github.com'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Conflict markers, scripts, workspace
+        id: ws
+        run: pwsh -NoProfile -File scripts/ci-preflight.ps1
+
+      - name: Release script tests (Pester)
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]"5.5" })) {
+            Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          Import-Module Pester -MinimumVersion 5.5
+          $r = Invoke-Pester scripts/tests -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0) { throw "$($r.FailedCount) script test(s) failed" }
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ws.outputs.has_cargo == 'true'
+
+      - name: Formatting
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo test --workspace --locked
+
+      - name: Dependency audit
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
+          cargo deny check
+          if ($LASTEXITCODE -ne 0) { throw "cargo deny check failed (exit $LASTEXITCODE)" }
+
+      - name: Release build
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --locked -p launchdeck
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
+          Get-Item target/release/launchdeck.exe | Select-Object FullName, Length
+
+      - name: Smoke test the executable
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: pwsh -NoProfile -File scripts/smoke-test.ps1 -Exe target/release/launchdeck.exe
+
+  linux:
+    # Every crate except launchdeck-platform-win, and the crates that depend
+    # on it, must build, lint and test on Linux: that is what catches Windows
+    # code that wandered out of launchdeck-platform-win (.claude/rules/rust.md).
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect the Cargo workspace
+        id: ws
+        run: |
+          $has = Test-Path Cargo.toml
+          "has_cargo=$($has.ToString().ToLower())" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if (-not $has) { Write-Host "::notice::No Cargo.toml yet (milestone M0 creates it): the Linux checks are skipped." }
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ws.outputs.has_cargo == 'true'
+
+      # The package list comes from the workspace itself, not a hard-coded
+      # list: M0 creates only some of the crates, and the rest join later.
+      - name: Choose the platform-agnostic crates
+        if: steps.ws.outputs.has_cargo == 'true'
+        id: pkgs
+        run: |
+          $ErrorActionPreference = "Stop"
+          $meta = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed (exit $LASTEXITCODE)" }
+          $members = @($meta.packages | ForEach-Object { $_.name })
+          # Exclude launchdeck-platform-win and, repeating until nothing changes, every
+          # member that depends on an excluded one (on any target).
+          $excluded = @('launchdeck-platform-win')
+          do {
+            $before = $excluded.Count
+            foreach ($p in $meta.packages) {
+              if ($excluded -contains $p.name) { continue }
+              $deps = @($p.dependencies | Where-Object { $_.kind -ne 'dev' } | ForEach-Object { $_.name })
+              if (@($deps | Where-Object { $excluded -contains $_ }).Count) { $excluded += $p.name }
+            }
+          } while ($excluded.Count -ne $before)
+          # These four must stay platform-agnostic (DESIGN §17). One that came
+          # to depend on launchdeck-platform-win, even under cfg(windows), would
+          # silently drop out of this job, so fail instead.
+          $mustStay = @('launchdeck-core', 'launchdeck-vault', 'launchdeck-sync', 'launchdeck-macro')
+          $lost = @($mustStay | Where-Object { ($members -contains $_) -and ($excluded -contains $_) })
+          if ($lost.Count) { throw "$($lost -join ', ') must stay platform-agnostic but depend on launchdeck-platform-win; route that through an interface instead (.claude/rules/rust.md)." }
+          $chosen = @($members | Where-Object { $excluded -notcontains $_ })
+          Write-Host "Linux checks: $($chosen -join ', ')"
+          Write-Host "Windows only: $(@($excluded | Where-Object { $members -contains $_ }) -join ', ')"
+          $flags = ($chosen | ForEach-Object { "-p $_" }) -join ' '
+          "flags=$flags" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Clippy on Linux
+        if: steps.ws.outputs.has_cargo == 'true' && steps.pkgs.outputs.flags != ''
+        shell: bash
+        run: cargo clippy ${{ steps.pkgs.outputs.flags }} --all-targets --locked -- -D warnings
+
+      - name: Tests on Linux
+        if: steps.ws.outputs.has_cargo == 'true' && steps.pkgs.outputs.flags != ''
+        shell: bash
+        run: cargo test ${{ steps.pkgs.outputs.flags }} --locked

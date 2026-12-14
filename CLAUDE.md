@@ -76,11 +76,13 @@ script and mouse macros, and has a supervisor that restarts it after a crash
 and resumes an unfinished startup. All of its data lives in `LaunchDeckData/`
 beside the exe.
 
-**Status: design only.** There is no code yet. The Cargo workspace, crates and
-CI arrive in milestone M0 ([docs/ROADMAP.md](docs/ROADMAP.md)). Until then,
-the commands below describe the gate the project *will* have; say so rather
-than pretending to run them. The open questions at the end of the roadmap were
-all answered by the owner on 2026-12-13; a new one is never answered in code.
+**Status: design only.** There is no code yet. The Cargo workspace and crates
+arrive in milestone M0 ([docs/ROADMAP.md](docs/ROADMAP.md)). The CI/CD
+workflows already exist ([docs/CI-CD.md](docs/CI-CD.md)) and skip their Rust
+steps until `Cargo.toml` does. Until then, the commands below describe the
+gate the project *will* have; say so rather than pretending to run them.
+Roadmap questions 1–13 were answered by the owner on 2026-12-13; question 14
+(when releases start) is open, and no question is ever answered in code.
 
 The guidelines above are general. Launch Deck's own rules live in
 `.claude/rules/`, split by area so a session loads only what it needs. **Read

@@ -66,7 +66,10 @@ the two would fight.
 **Neither repository exists yet.** The owner creates them and gives the URLs.
 Until then:
 
-- Don't `git init`, add remotes or write mirror scripts.
+- Don't `git init` or add remotes. The mirror scripts exist
+  (`scripts/push-to-mirror.ps1`, `scripts/sync-from-github.ps1`); the owner
+  connects the folder by following the setup guide in
+  [docs/CI-CD.md](../../docs/CI-CD.md#setup-guide).
 - Never guess a URL.
 
 CI runs on this machine, so:

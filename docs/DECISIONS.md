@@ -15,6 +15,8 @@ restate decisions made in [DESIGN.md](DESIGN.md), and the M0 spikes may still
 change ADR-006, ADR-008, ADR-013 and ADR-014. ADR-016 and ADR-018–020 are
 **Accepted**: the owner answered the roadmap's open questions on 2026-12-13.
 ADR-017 is **Superseded** by ADR-020 because it misread the answer to Q2.
+ADR-021 is **Accepted** (the owner asked for the pipelines on 2026-12-14),
+except when publishing starts, which is open question 14.
 ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
 
 ---
@@ -409,3 +411,47 @@ spike 1 shows mounting needs admin rights.
 - Script macros keep their per-run UAC prompt for "run as admin"; this route
   is for mounts only.
 - Task Scheduler COM calls live in `launchdeck-platform-win`.
+
+---
+
+## ADR-021 · CI/CD pipelines and the release asset contract
+
+**Status:** Accepted 2026-12-14 (owner asked for CI/CD on both forges); when
+publishing starts is open (ROADMAP Q14) · **Milestone:** M0 (CI), M5 (updater)
+
+**Context.** ADR-018 settled the hosting shape. The owner asked for the
+pipelines before M0, so they must work on a repository with no Cargo workspace
+yet, and must not publish anything before the owner says when releases start.
+
+**Decision.** The sibling projects' pipelines, adapted ([CI-CD.md](CI-CD.md)):
+- Forgejo `ci.yml` (every branch but `main`/`beta`) and `release.yml` (`main`,
+  `beta`) on the owner's Windows runner, `-j 4`, no published actions; GitHub
+  `ci.yml` (every branch) and `release.yml` (`v*` tags handed over by Forgejo).
+- GitHub CI adds a Linux job: clippy and tests for every workspace member
+  except `launchdeck-platform-win` and its dependants, derived from
+  `cargo metadata`.
+- Every workflow skips its Rust steps, with a notice, while there is no
+  `Cargo.toml`.
+- Publishing is off until the Forgejo repository variable `LD_RELEASES` is
+  `on`.
+- The smoke test checks that `--self-test` changes neither the HKCU `Run`
+  value nor the `\LaunchDeck\` scheduled tasks, besides the folder checks.
+- Release assets, by name: `launchdeck.exe`,
+  `launchdeck-<version>-windows-x64.zip`, `manifest.json`,
+  `manifest.json.minisig`, `SHA256SUMS.txt`, `CHANGELOG-<version>.md`
+  (DESIGN §16). Both forges sign with one Launch Deck key (`LD_MINISIGN_KEY`),
+  never a sibling project's.
+- CI tools, not crate dependencies: `rsign2`, `cargo-deny`, `cargo-about`,
+  Pester 5.
+
+**Consequences.**
+- Renaming an asset breaks every installed copy once the updater exists; it
+  needs a new ADR.
+- The exe's baked update source isn't checked until the updater exists
+  (`-SkipBakedSource`, removed by FEAT-0013).
+- GitHub's verdict gates before the merge only because `origin` pushes to
+  both forges; without that push URL, GitHub checks branches only after the
+  mirror hand-off.
+- The Linux job leaves out any crate that depends on `launchdeck-platform-win`,
+  even under `cfg(windows)` only, and fails outright if that would drop
+  `launchdeck-core`, `-vault`, `-sync` or `-macro`.

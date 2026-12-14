@@ -1,0 +1,110 @@
+name: CI
+
+# The gate, on the owner's Forgejo (ADR-018, ADR-021, docs/CI-CD.md).
+#
+# Runs on every branch except main/beta and on pull requests. The release
+# workflow owns main: the instance has one runner whose working copy each job
+# empties on entry, so two workflows on the same commit would destroy each
+# other's files. main is only reached through branches this workflow has
+# checked, and release.yml re-runs the same checks before publishing anything.
+#
+# Until milestone M0 creates the root Cargo.toml there is nothing to build: the
+# job checks conflict markers, the scripts and the release planner's tests,
+# then passes with a notice that the Rust steps were skipped.
+on:
+  push:
+    branches: ['**', '!main', '!beta']
+    tags-ignore: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  CARGO_TERM_COLOR: always
+  # Outside the (wiped) working copy so builds stay incremental between jobs.
+  CARGO_HOME: C:\ld-ci\cargo
+  CARGO_TARGET_DIR: C:\ld-ci\target
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      # No published actions: the runner cannot fetch them from
+      # code.forgejo.org (forgejo#2809) and has no Node. A manual checkout is a
+      # few lines and has neither problem.
+      - name: Check out this commit
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-ChildItem -Force . | Remove-Item -Recurse -Force
+          git init --quiet --initial-branch=ci .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          # The credential goes on the command line only, never into .git/config.
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          $auth = "http.extraheader=Authorization: Basic $basic"
+          git -c $auth fetch --quiet --depth=1 origin ${{ github.sha }}
+          if ($LASTEXITCODE -ne 0) { throw "fetch failed (exit $LASTEXITCODE)" }
+          git checkout --quiet --detach FETCH_HEAD
+          git log --oneline -1
+
+      - name: Conflict markers, scripts, workspace
+        id: ws
+        run: pwsh -NoProfile -File scripts/ci-preflight.ps1
+
+      # The release planner decides every version; its rules are tested
+      # against throwaway git repositories (scripts/tests/).
+      - name: Release script tests (Pester)
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]"5.5" })) {
+            Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
+          }
+          Import-Module Pester -MinimumVersion 5.5
+          $r = Invoke-Pester scripts/tests -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0) { throw "$($r.FailedCount) script test(s) failed" }
+
+      - name: Rust toolchain
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          # rust-toolchain.toml picks the channel, components and target;
+          # `rustup toolchain install` with no argument installs exactly that.
+          rustup update stable
+          rustup toolchain install
+          rustc --version; cargo --version
+          if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
+
+      - name: Formatting
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo fmt --all --check
+
+      # -j 4 everywhere a whole-workspace build happens: the runner is the
+      # owner's own Windows machine, where an unbounded parallel build
+      # exhausts the page file (.claude/rules/build-and-run.md).
+      - name: Clippy
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo clippy --workspace --all-targets --locked -j 4 -- -D warnings
+
+      - name: Tests
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo test --workspace --locked -j 4
+
+      - name: Dependency audit
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: cargo deny check
+
+      - name: Release build
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --locked -j 4 -p launchdeck
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
+          Get-Item "$env:CARGO_TARGET_DIR/release/launchdeck.exe" | Select-Object FullName, Length, LastWriteTime
+
+      - name: Smoke test the executable
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: pwsh -NoProfile -File scripts/smoke-test.ps1 -Exe "$env:CARGO_TARGET_DIR/release/launchdeck.exe"

@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- CI/CD for Forgejo and the GitHub mirror: gate workflows on both (plus a Linux clippy and test job on GitHub), release workflows that plan, bump, build, sign, publish, verify and mirror, and the release scripts behind them; publishing stays off until the owner turns it on (ADR-021, `docs/CI-CD.md`, FEAT-0012)
+- Setup guide for the release-signing key and the GitHub mirror token on both forges (`docs/CI-CD.md`, `keys/README.md`)
+- Open question 14 added to the roadmap: when releases start
 - Proposal, design and roadmap written from `Ideas.md` (`docs/PROPOSAL.md`, `docs/DESIGN.md`, `docs/ROADMAP.md`)
 - Design: jobs (mount, sync, macro) with triggers, conditions, dependencies and a retry policy of 3 attempts per scheduled run and 5 per real-time run
 - Design: an encrypted vault (Argon2id + XChaCha20-Poly1305) for container passwords; network passwords stay in Windows Credential Manager

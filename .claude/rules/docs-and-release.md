@@ -89,10 +89,12 @@ The DESIGN sections most often needed:
 | Workspace layout | §17 |
 | Testing | §18 |
 
-## Release mechanics (from M5)
+## Release mechanics
 
-Nothing is released yet. When release work starts (ROADMAP M5), follow the
-sibling projects' proven shape, and write it down here and in an ADR:
+Nothing is released yet. The pipelines exist ([docs/CI-CD.md](../../docs/CI-CD.md),
+ADR-021), and publishing stays off until the owner sets the Forgejo variable
+`LD_RELEASES` to `on` (ROADMAP question 14). Never turn it on yourself. The
+shape, as in the sibling projects:
 
 - **The version** lives once, in `[workspace.package] version` in the root
   `Cargo.toml`. Only a script moves it, never a hand edit.

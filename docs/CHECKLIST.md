@@ -41,7 +41,7 @@ Last updated: 2026-12-13
 | Spike: `notify` on SMB | Pending | FEAT-0009 |
 | Spike: mouse hook and `SendInput` | Pending | FEAT-0010 |
 | Spike: tray-balloon notifications | Pending | FEAT-0011 |
-| CI skeleton | Pending | Hosting decided (ADR-018); waits for the repositories |
+| CI/CD workflows | In-Progress | FEAT-0012: written (ADR-021, docs/CI-CD.md); not yet run, the repositories don't exist |
 
 ## M1 — Job engine, vault, secure mounts, script macros, supervisor
 > **Exit criteria:** to be confirmed when M1 starts (`/milestone M1 start`).

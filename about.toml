@@ -1,0 +1,29 @@
+# cargo-about configuration: what goes into THIRD_PARTY_NOTICES.md, the file
+# the portable zip carries. `scripts/make-notices.ps1` regenerates it; never
+# edit the generated file by hand.
+
+# The same licences `deny.toml` allows in. A crate under anything else fails
+# the generation, as it fails `cargo deny check`.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+
+# Only what is linked into the shipped exe: the one target the app is built
+# for, without build scripts' and tests' own dependencies.
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The workspace's own crates (`publish = false`) are not third parties, and
+# listing them would change the file with every version bump.
+private = { ignore = true }

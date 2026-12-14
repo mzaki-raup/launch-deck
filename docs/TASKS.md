@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0012
+Features : FEAT-0014
 Bugs : BUG-0001
 Change Request : CR-0001
 ```
@@ -147,7 +147,7 @@ here may start until the owner says yes to M0.
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `cargo build --release -p launchdeck`; the exe runs from a copied folder on a machine without the VC++ redistributable (or say it could not be checked)
 - [ ] Docs: DESIGN §17 · README build section · CHANGELOG · CHECKLIST · ADR-001 status
-- **Notes:** Hosting is decided (ADR-018: Forgejo `origin`, GitHub mirror, CI on this machine); the CI workflows wait for the owner to create the repositories.
+- **Notes:** Hosting is decided (ADR-018). The CI workflows exist (FEAT-0012) and start running the Rust gate as soon as this item's `Cargo.toml` lands. **CI goes red the moment `Cargo.toml` lands unless the release exe already passes `scripts/smoke-test.ps1`**: GUI subsystem, `--version` and `--self-test` exiting 0. So the first workspace commit carries stub `--version`/`--self-test` that exit 0, or FEAT-0001 and FEAT-0004 merge together from the one M0 branch. Never weaken the smoke test to get green. Release packaging also needs `THIRD_PARTY_NOTICES.md` (`pwsh -File scripts/make-notices.ps1`).
 
 ### FEAT-0002 · The portable data folder is found, proven writable, or refused
 - **State:** Pending · **Spec:** docs/DESIGN.md §10.1 · **Milestone:** M0
@@ -268,9 +268,31 @@ here may start until the owner says yes to M0.
 - [ ] App: by hand on Windows 11 and on Windows 10 22H2 (both supported, ADR-019; if no Windows 10 machine or VM is available, record that check as not made)
 - [ ] Docs: ADR in DECISIONS (amends ADR-013) · DESIGN §5.5 · CHANGELOG · CHECKLIST
 
+### FEAT-0012 · CI/CD on Forgejo and the GitHub mirror
+- **State:** In-Progress · **Spec:** docs/CI-CD.md · ADR-021 · **Milestone:** M0
+- **Branch:** feat/m0-ci-cd
+- [x] `.forgejo/workflows/ci.yml` and `release.yml`; `.github/workflows/ci.yml` (Windows + Linux) and `release.yml`
+- [x] Release scripts adapted from the sibling projects: `next-release`, `update-version`, `changelog-section`, `build-and-package`, `verify-release`, `push-to-mirror`, `sync-from-github`, `make-notices`; new `ci-preflight` and `smoke-test`
+- [x] Publishing off until the repository variable `LD_RELEASES` is `on` (ROADMAP Q14)
+- [x] Test: a grep of the new files finds no sibling project's URL, account, key name or path
+- [x] Test: every script parses; the release planner's Pester tests pass locally; both workflow files' YAML parses
+- [ ] Test: `scripts/smoke-test.ps1` against a real release build (needs FEAT-0001's exe)
+- [ ] Gate: no code yet; the workflows skip their Rust steps until FEAT-0001 creates `Cargo.toml`
+- [ ] App: first branch green on both forges; with publishing on, one release published, verified and mirrored (needs the repositories, the key and the secrets: docs/CI-CD.md setup guide)
+- [x] Docs: docs/CI-CD.md · keys/README.md · ADR-021 · DESIGN §16 · ROADMAP Q14 · CHANGELOG · CHECKLIST · README · rules (git, docs-and-release) · CLAUDE.md
+- **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. Written before the repositories exist, so nothing here has run on a forge. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
+
 ---
 
 ## Backlog
 
-Nothing filed yet. Milestones M1–M5 are filed with `/milestone M<n> start`
-when they begin.
+### FEAT-0013 · The exe carries its update source, and release verification checks it
+- **State:** Pending · **Spec:** docs/DESIGN.md §16 · ADR-021 · **Milestone:** M5
+- [ ] The updater reads `LAUNCHDECK_RELEASE_REPO` at build time (`option_env!`) and embeds `[launchdeck-update-source=<repo url>]` in the exe
+- [ ] Remove `-SkipBakedSource` from both release workflows
+- [ ] Test: a build with and without the variable; `verify-release.ps1` fails on an exe built for the other forge
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: a release from each forge verifies with the check on
+- [ ] Docs: DESIGN §16 · docs/CI-CD.md · CHANGELOG
+
+Milestones M1–M5 are filed with `/milestone M<n> start` when they begin.

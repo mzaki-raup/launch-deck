@@ -1,0 +1,331 @@
+name: Release
+
+# Every push to main is a release candidate (ADR-018, ADR-021, docs/CI-CD.md).
+# scripts/next-release.ps1 reads the commit subjects since the last v* tag
+# (Conventional Commits first, plain verbs as a fallback): feat -> minor,
+# fix/perf/security -> patch, BREAKING CHANGE -> major, only
+# docs/chore/refactor/test/ci/style/build -> nothing to release, and the job
+# stops cleanly. A push to the beta branch publishes vX.Y.Z-beta.N instead.
+#
+# PUBLISHING IS OFF until the owner sets the repository variable
+# LD_RELEASES to `on` (ROADMAP open question 14: when releases start). Until
+# then every push to main stops after the plan step with a notice, and nothing
+# is tagged or published.
+#
+# Assets published per release - a contract the in-app updater (DESIGN §16)
+# reads by name; renaming one breaks every installed copy:
+#
+#   launchdeck.exe                          bare executable
+#   launchdeck-<version>-windows-x64.zip    manual update (exe + README.txt + LICENSE + notices + notes)
+#   manifest.json                           version, channel, assets with size + sha256
+#   manifest.json.minisig                   Ed25519 signature of manifest.json
+#   SHA256SUMS.txt                          for humans and scripts
+#   CHANGELOG-<version>.md                  the notes, also the release body
+#
+# As in ci.yml, nothing here uses a published action (forgejo#2809).
+on:
+  push:
+    branches: [main, beta]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_HOME: C:\ld-ci\cargo
+  CARGO_TARGET_DIR: C:\ld-ci\target
+  # The forge attributes a release to the account whose email matches the
+  # tag's author; an unknown email publishes as "Ghost". Set LD_TAGGER_EMAIL
+  # as a repository variable to an email of the owner's forge account.
+  TAGGER_NAME: Launch Deck Release
+  TAGGER_EMAIL: ${{ vars.LD_TAGGER_EMAIL }}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out with full history and tags
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-ChildItem -Force . | Remove-Item -Recurse -Force
+          git init --quiet --initial-branch=release .
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          $auth = "http.extraheader=Authorization: Basic $basic"
+          # Not shallow, and with every tag: the version and the notes are both
+          # worked out from the commits since the last tag. A proxy can reset
+          # this fetch mid-pack; a partial pack cannot be resumed, so start clean.
+          $fetched = $false
+          for ($attempt = 1; $attempt -le 5; $attempt++) {
+            git -c $auth fetch --quiet --tags origin
+            if ($LASTEXITCODE -eq 0) { $fetched = $true; break }
+            Write-Host "fetch failed (attempt $attempt/5); restarting the checkout"
+            Remove-Item .git -Recurse -Force -ErrorAction SilentlyContinue
+            git init --quiet --initial-branch=release .
+            git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+            Start-Sleep -Seconds (5 * $attempt)
+          }
+          if (-not $fetched) { throw "could not fetch the repository after 5 attempts" }
+          git checkout --quiet --detach ${{ github.sha }}
+          git log --oneline -1
+
+      # Writes version/tag/channel to $GITHUB_OUTPUT and the notes to
+      # release/notes.md. Leaves version empty when nothing is release-worthy,
+      # when there is no Cargo workspace yet (before M0), and while publishing
+      # is off (LD_RELEASES), so those pushes stay green and publish nothing.
+      - name: Plan the release
+        id: plan
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LD_RELEASES: ${{ vars.LD_RELEASES }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Stop-Plan([string]$why) {
+            Write-Host "::notice::$why"
+            if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- $why" -Encoding utf8 }
+            "version=" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "tag="     | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          if (-not (Test-Path Cargo.toml)) { Stop-Plan "No Cargo.toml yet (milestone M0 creates it): nothing can be released." }
+          if ($env:LD_RELEASES -ne 'on') { Stop-Plan "Publishing is off: set the repository variable LD_RELEASES to 'on' to release (docs/CI-CD.md)." }
+          if (-not $env:TAGGER_EMAIL) { throw "The repository variable LD_TAGGER_EMAIL is not set; the release tag needs an author email (docs/CI-CD.md)." }
+          $channel = if ("${{ github.ref_name }}" -eq "beta") { "beta" } else { "stable" }
+          # A release job that tagged and pushed but died before publishing
+          # leaves a tag with no release; plan that version again so the next
+          # push publishes it (scripts/next-release.ps1 -Republish).
+          $republish = ""
+          $pattern = if ($channel -eq "beta") { '^v\d+\.\d+\.\d+(-beta\.\d+)?$' } else { '^v\d+\.\d+\.\d+$' }
+          $latest = @(git tag --list "v*" --sort=-v:refname | Where-Object { $_ -match $pattern }) | Select-Object -First 1
+          if ($latest) {
+            # A tag that no branch carries is an orphan from a release whose
+            # version commit never reached the branch. Planning from it would
+            # publish an older version again, so refuse loudly (docs/GOTCHAS.md).
+            # merge-base answers by exit code and prints nothing.
+            git merge-base --is-ancestor $latest HEAD
+            if ($LASTEXITCODE -ne 0) {
+              throw "The newest tag $latest is not an ancestor of HEAD ($(git rev-parse --short HEAD)); refusing to plan a release from an orphan tag."
+            }
+            $api = "${{ github.server_url }}/api/v1/repos/${{ github.repository }}"
+            $headers = @{ Authorization = "token $env:TOKEN" }
+            $published = $false
+            try {
+              $r = Invoke-RestMethod -Method Get -Headers $headers -Uri "$api/releases/tags/$([uri]::EscapeDataString($latest))"
+              $published = -not $r.draft
+            } catch { $published = $false }
+            if (-not $published) { $republish = $latest; Write-Host "$latest has no published release." }
+          }
+          pwsh -NoProfile -File scripts/next-release.ps1 -Channel $channel -Republish $republish
+          if ($LASTEXITCODE -ne 0) { throw "next-release.ps1 failed (exit $LASTEXITCODE)" }
+
+      - name: Rust toolchain and release tools
+        if: steps.plan.outputs.version != ''
+        run: |
+          $ErrorActionPreference = "Stop"
+          rustup update stable
+          rustup toolchain install
+          rustc --version
+          if (-not (Get-Command cargo-deny -ErrorAction SilentlyContinue)) { cargo install cargo-deny --locked }
+          if (-not (Get-Command rsign -ErrorAction SilentlyContinue)) { cargo install rsign2 --locked }
+
+      - name: Formatting
+        if: steps.plan.outputs.version != ''
+        run: cargo fmt --all --check
+
+      # -j 4: this runner is the owner's own machine (.claude/rules/build-and-run.md).
+      - name: Clippy
+        if: steps.plan.outputs.version != ''
+        run: cargo clippy --workspace --all-targets --locked -j 4 -- -D warnings
+
+      - name: Tests
+        if: steps.plan.outputs.version != ''
+        run: cargo test --workspace --locked -j 4
+
+      - name: Dependency audit
+        if: steps.plan.outputs.version != ''
+        run: cargo deny check
+
+      # Before the build, so the binary reports the released version. Nothing
+      # is pushed until the build and packaging succeed.
+      - name: Set the version, update the changelog, commit and tag locally
+        if: steps.plan.outputs.version != '' && steps.plan.outputs.republish != 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          pwsh -NoProfile -File scripts/update-version.ps1 -Version ${{ steps.plan.outputs.version }} -NotesFile release/notes.md
+          if ($LASTEXITCODE -ne 0) { throw "update-version.ps1 failed (exit $LASTEXITCODE)" }
+          git config user.name "$env:TAGGER_NAME"
+          git config user.email "$env:TAGGER_EMAIL"
+          git add Cargo.toml Cargo.lock docs/CHANGELOG.md
+          # [skip ci] so pushing this back does not start another release.
+          git commit --quiet -m "chore(release): ${{ steps.plan.outputs.tag }} [skip ci]"
+          if ($LASTEXITCODE -ne 0) { throw "the release commit failed (exit $LASTEXITCODE)" }
+          # Annotated, on the bumped commit, so the tag and the Cargo.toml at
+          # that tag always agree.
+          git tag -a ${{ steps.plan.outputs.tag }} -m "${{ steps.plan.outputs.tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "tagging failed (exit $LASTEXITCODE)" }
+          git log --oneline -1
+
+      - name: Build, package and sign
+        if: steps.plan.outputs.version != ''
+        env:
+          LD_MINISIGN_KEY: ${{ secrets.LD_MINISIGN_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:LD_MINISIGN_KEY) { throw "The LD_MINISIGN_KEY secret is not configured; releases must be signed (docs/CI-CD.md)." }
+          pwsh -NoProfile -File scripts/build-and-package.ps1 `
+            -Version ${{ steps.plan.outputs.version }} `
+            -Channel ${{ steps.plan.outputs.channel }} `
+            -RepoUrl "${{ github.server_url }}/${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) { throw "build-and-package.ps1 failed (exit $LASTEXITCODE)" }
+
+      - name: Push the version commit and the tag
+        if: steps.plan.outputs.version != '' && steps.plan.outputs.republish != 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          $auth = "http.extraheader=Authorization: Basic $basic"
+          # A native command's failure is not an exception on its own: check
+          # every exit code, or a tag can be published while the version
+          # commit never reached the branch (docs/GOTCHAS.md).
+          git -c $auth push --quiet origin HEAD:${{ github.ref_name }}
+          if ($LASTEXITCODE -ne 0) { throw "The version commit did not reach ${{ github.ref_name }} (exit $LASTEXITCODE); nothing will be published." }
+          git -c $auth push --quiet origin ${{ steps.plan.outputs.tag }}
+          if ($LASTEXITCODE -ne 0) { throw "The tag ${{ steps.plan.outputs.tag }} did not reach the forge (exit $LASTEXITCODE); nothing will be published." }
+          # And prove it from the remote's side, not from the push's word.
+          $here = (git rev-parse HEAD).Trim()
+          $remoteBranch = (git -c $auth ls-remote origin "refs/heads/${{ github.ref_name }}" | ForEach-Object { ($_ -split "`t")[0] }).Trim()
+          if ($remoteBranch -ne $here) {
+            throw "${{ github.ref_name }} is at $remoteBranch, not at the release commit $here; nothing will be published."
+          }
+          Write-Host "Pushed ${{ steps.plan.outputs.tag }} and the version commit to ${{ github.ref_name }} ($here)."
+
+      - name: Publish the release
+        if: steps.plan.outputs.version != ''
+        env:
+          # Forgejo hands the workflow a token with write access to this
+          # repository; the API is Forgejo's /api/v1.
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: the forge's own address on the LAN, so large assets do
+          # not go through a proxy that cuts long uploads. Set only on the
+          # Forgejo repository, never on GitHub (docs/CI-CD.md).
+          UPLOAD_URL: ${{ secrets.LD_FORGE_UPLOAD_URL }}
+        run: |
+          # Without Stop, a non-terminating error carries on and the job can
+          # go green having attached nothing.
+          $ErrorActionPreference = "Stop"
+          $api = "${{ github.server_url }}/api/v1/repos/${{ github.repository }}"
+          $headers = @{ Authorization = "token $env:TOKEN" }
+          # Assets go straight to the origin when a LAN address is configured.
+          # The Host header keeps the proxy routing to the same virtual host.
+          $vhost = ([uri]"${{ github.server_url }}").Host
+          $uploadApi = $api
+          $hostArg = @()
+          if ($env:UPLOAD_URL) {
+            $uploadApi = "$($env:UPLOAD_URL.TrimEnd('/'))/api/v1/repos/${{ github.repository }}"
+            $hostArg = @("-H", "Host: $vhost")
+            Write-Host "Assets go to the LAN address as $vhost, not through the proxy."
+          }
+          $tag = "${{ steps.plan.outputs.tag }}"
+          $version = "${{ steps.plan.outputs.version }}"
+          $prerelease = "${{ steps.plan.outputs.channel }}" -eq "beta"
+          $notes = Get-Content "release/dist/CHANGELOG-$version.md" -Raw
+          if ([string]::IsNullOrWhiteSpace($notes)) { throw "Release notes are empty." }
+
+          # The forge derives a release row from the pushed tag asynchronously,
+          # so a PATCH that lands before it is clobbered. Reuse or create the
+          # row, upload the assets, apply the metadata LAST, then confirm in a
+          # loop rather than once.
+          $release = $null
+          for ($try = 1; $try -le 8 -and -not $release; $try++) {
+            try { $release = Invoke-RestMethod -Method Get -Headers $headers -Uri "$api/releases/tags/$([uri]::EscapeDataString($tag))" } catch { $release = $null }
+            if ($release) { Write-Host "The forge already has a release for $tag (id $($release.id))"; break }
+            try {
+              $body = @{ tag_name = $tag; name = "Launch Deck $version"; body = $notes; draft = $true; prerelease = $prerelease } | ConvertTo-Json -Depth 4
+              $release = Invoke-RestMethod -Method Post -Headers $headers -ContentType 'application/json' -Uri "$api/releases" -Body $body
+              Write-Host "Created release $($release.id)"
+            } catch {
+              Write-Host "Attempt ${try}: creating the release failed: $($_.Exception.Message)"
+              $release = $null
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $release) { throw "Could not fetch or create the release row for $tag." }
+
+          # curl streams the file from disk and retries the transfer itself;
+          # the loop around it covers a reset that lands between transfers.
+          $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+          if (-not (Test-Path $curl)) { throw "curl.exe is missing; the asset upload needs it." }
+          $expected = @(Get-ChildItem release/dist -File | ForEach-Object { $_.Name })
+          foreach ($file in Get-ChildItem release/dist -File) {
+            $sent = $false
+            for ($try = 1; $try -le 5 -and -not $sent; $try++) {
+              try {
+                # A half-written asset from a failed attempt is replaced, not refused.
+                $existing = Invoke-RestMethod -Method Get -Headers $headers -Uri "$api/releases/$($release.id)/assets"
+                $dup = $existing | Where-Object { $_.name -eq $file.Name }
+                if ($dup) { Invoke-RestMethod -Method Delete -Headers $headers -Uri "$api/releases/$($release.id)/assets/$($dup.id)" | Out-Null }
+                $url = "$uploadApi/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($file.Name))"
+                & $curl --silent --show-error --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 1800 @hostArg -H "Authorization: token $env:TOKEN" -F "attachment=@$($file.FullName)" $url | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "curl exited ${LASTEXITCODE}" }
+                $sent = $true
+                Write-Host "Uploaded $($file.Name)"
+              } catch {
+                Write-Host "Attempt ${try} at $($file.Name) failed: $($_.Exception.Message)"
+                Start-Sleep -Seconds (15 * $try)
+              }
+            }
+            if (-not $sent) { throw "Could not upload $($file.Name) after 5 attempts." }
+          }
+
+          $patch = @{ name = "Launch Deck $version"; body = $notes; draft = $false; prerelease = $prerelease } | ConvertTo-Json -Depth 4
+          $ok = $false
+          for ($i = 0; $i -lt 10 -and -not $ok; $i++) {
+            try {
+              Invoke-RestMethod -Method Patch -Headers $headers -ContentType 'application/json' -Uri "$api/releases/$($release.id)" -Body $patch | Out-Null
+              Start-Sleep -Seconds 3
+              $check = Invoke-RestMethod -Method Get -Headers $headers -Uri "$api/releases/$($release.id)"
+            } catch {
+              Write-Host "Attempt $($i + 1): the forge did not answer: $($_.Exception.Message)"
+              Start-Sleep -Seconds 10
+              continue
+            }
+            $names = @($check.assets | ForEach-Object { $_.name })
+            $missing = @($expected | Where-Object { $names -notcontains $_ })
+            $ok = (-not $check.draft) -and ($check.body -eq $notes) -and ($missing.Count -eq 0)
+            if (-not $ok) { Write-Host "Attempt $($i + 1): draft=$($check.draft) bodyOk=$($check.body -eq $notes) missing=$($missing -join ',')" }
+          }
+          if (-not $ok) { throw "The forge did not confirm the release metadata and assets after 10 attempts." }
+          Write-Host "Published $tag with $($expected.Count) assets."
+
+      # The end-to-end test: download anonymously exactly as the app does,
+      # verify signature, sizes and hashes, run --self-test. -SkipBakedSource
+      # until the M5 updater bakes the update source into the exe (FEAT-0013).
+      - name: Verify the published release as a user would
+        if: steps.plan.outputs.version != ''
+        run: |
+          pwsh -NoProfile -File scripts/verify-release.ps1 `
+            -Tag ${{ steps.plan.outputs.tag }} `
+            -Server "${{ github.server_url }}" `
+            -Repository "${{ github.repository }}" `
+            -SkipBakedSource
+          if ($LASTEXITCODE -ne 0) { throw "verify-release.ps1 failed (exit $LASTEXITCODE)" }
+
+      # GitHub builds its own release only when the tag reaches it. This
+      # fast-forwards the mirror's branch to the version commit and pushes the
+      # tag with a GitHub token held as a Forgejo secret. Runs last, so GitHub
+      # only ever sees a tag that Forgejo published and verified. Unconfigured,
+      # it warns on the run summary and exits 0.
+      - name: Hand the release to the GitHub mirror
+        if: steps.plan.outputs.version != ''
+        env:
+          LD_GITHUB_MIRROR_URL: ${{ secrets.LD_GITHUB_MIRROR_URL }}
+          LD_GITHUB_MIRROR_TOKEN: ${{ secrets.LD_GITHUB_MIRROR_TOKEN }}
+        run: |
+          pwsh -NoProfile -File scripts/push-to-mirror.ps1 -Tag ${{ steps.plan.outputs.tag }} -Branch ${{ github.ref_name }}
+          if ($LASTEXITCODE -ne 0) { throw "push-to-mirror.ps1 failed (exit $LASTEXITCODE)" }

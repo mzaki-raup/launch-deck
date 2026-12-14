@@ -86,8 +86,8 @@ Get **one** scheduled `cmd /c echo` job running end to end, with its run recorde
 
 ## Open questions
 
-All thirteen are answered (owner, 2026-12-13). Each answer is written into the
-document it changes; nothing here is waiting on the owner. A new question goes
+Questions 1–13 are answered (owner, 2026-12-13); each answer is written into
+the document it changes. Question 14 is open. A new question goes
 at the end of this list, numbered on, and is never answered in code.
 
 1. ~~**Unattended unlock vs portability.**~~ Answered: **unlock without asking** is the default — the vault key is wrapped with DPAPI per PC and Windows user; the master password is asked once on each new PC ([DESIGN §6.2](DESIGN.md#62-unlocking--decided-q1), ADR-016).
@@ -103,3 +103,4 @@ at the end of this list, numbered on, and is never answered in code.
 11. ~~**Distribution and hosting.**~~ Answered: **the same setup as the sibling projects** — Forgejo `origin` with version authority, a GitHub mirror, CI on this machine, releases from `main`, SHA-256 + minisign, no code-signing certificate for now ([DESIGN §16](DESIGN.md#16-updater-m5), ADR-018).
 12. ~~**Language.**~~ Answered: **English only**; no locale files or translation keys.
 13. ~~**Digest timing.**~~ Answered: **at start and daily at 09:00**, as designed ([DESIGN §13.3](DESIGN.md#133-the-daily-error-digest)).
+14. **When do releases start?** The pipelines can publish from the first `feat:` on `main` once M0's workspace exists (the sibling projects released 0.1.0 at the end of their first phase), or only from M5, when the updater exists to use them (the plan so far). Until the owner decides, publishing stays off: the Forgejo repository variable `LD_RELEASES` turns it on ([CI-CD.md](CI-CD.md#releases), ADR-021).

@@ -660,6 +660,8 @@ A `perf-smoke` test (from M1) runs the agent with a fixed `jobs.toml` for 60 s a
 
 As in the owner's sibling projects: an update manifest on the release forge, SHA-256 and minisign (`keys/minisign.pub`, the only key ever committed) verified before the supervisor replaces the exe; the old exe kept as `launchdeck.old.exe` and restored if the new one crash-loops. Check on demand from About, and optionally weekly. **✔ Decided (Q11):** the same setup as the sibling projects — Forgejo as `origin` with version authority, a GitHub mirror, CI on this machine, releases published from `main`, each forge's build updating from its own forge. No Authenticode certificate for now; SHA-256 and minisign are published instead, and the SmartScreen warning is an accepted risk (ADR-018).
 
+**Release assets** (ADR-021, a contract the updater reads by name): `launchdeck.exe`; `launchdeck-<version>-windows-x64.zip` (exe, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, notes); `manifest.json` (schema 1: product, version, channel, tag, `notes_url`, `min_supported_version`, `data_schema`, and each asset's name, URL, size and SHA-256); `manifest.json.minisig`; `SHA256SUMS.txt`; `CHANGELOG-<version>.md`. The release build sets `LAUNCHDECK_RELEASE_REPO` to the forge it publishes to; the updater bakes it in as `[launchdeck-update-source=<url>]`, which release verification checks (FEAT-0013). Pipelines: [CI-CD.md](CI-CD.md).
+
 ---
 
 ## 17. Cargo workspace layout (proposed)

@@ -60,6 +60,8 @@ and exits rather than writing anywhere else.
 | [docs/CHECKLIST.md](docs/CHECKLIST.md) | Milestone progress |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | What changed |
 | [docs/GOTCHAS.md](docs/GOTCHAS.md) | Known traps and their fixes |
+| [docs/CI-CD.md](docs/CI-CD.md) | CI on Forgejo and GitHub, releases, and the setup guide for keys and tokens |
+| [keys/README.md](keys/README.md) | The release-signing key: making, storing and rotating it |
 | [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/README.md) | Instructions for Claude Code sessions working on this repository |
 
 ## Requirements (planned)
