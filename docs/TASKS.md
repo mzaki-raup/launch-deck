@@ -136,17 +136,19 @@ Change Request : CR-0001
 
 Milestone M0 — foundation and platform spikes
 ([ROADMAP.md](ROADMAP.md#m0--foundation-and-platform-spikes--12-weeks)). Nothing
-here may start until the owner says yes to M0.
+here started when the owner said yes to M0 on 2026-12-14; it runs on the
+branch `feat/m0-foundation`, one commit per item.
 
 ### FEAT-0001 · The Cargo workspace builds and the gate runs on it
-- **State:** Pending · **Spec:** docs/DESIGN.md §17 · **Milestone:** M0
-- [ ] Root `Cargo.toml` with `[workspace.package]` (version, edition 2024, MIT licence) and `[workspace.lints]`; members `apps/launchdeck`, `crates/launchdeck-core`, `crates/launchdeck-platform-win`, `crates/launchdeck-log` (the rest join in the milestone that needs them)
-- [ ] `apps/launchdeck` builds `launchdeck.exe`; release builds use the GUI subsystem, debug builds keep the console
-- [ ] `rust-toolchain.toml`, `.cargo/config.toml` (`+crt-static`) and `deny.toml` used as committed
-- [ ] Test: a manifest test fails on any `path` dependency that also carries a `version`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `cargo build --release -p launchdeck`; the exe runs from a copied folder on a machine without the VC++ redistributable (or say it could not be checked)
-- [ ] Docs: DESIGN §17 · README build section · CHANGELOG · CHECKLIST · ADR-001 status
+- **State:** Completed · **Spec:** docs/DESIGN.md §17 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
+- [x] Root `Cargo.toml` with `[workspace.package]` (version, edition 2024, MIT licence) and `[workspace.lints]`; members `apps/launchdeck`, `crates/launchdeck-core`, `crates/launchdeck-platform-win`, `crates/launchdeck-log` (the rest join in the milestone that needs them)
+- [x] `apps/launchdeck` builds `launchdeck.exe`; release builds use the GUI subsystem, debug builds keep the console
+- [x] `rust-toolchain.toml`, `.cargo/config.toml` (`+crt-static`) and `deny.toml` used as committed
+- [x] Test: a manifest test fails on any `path` dependency that also carries a `version`
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test (the stub; FEAT-0004 makes it real)
+- [x] App: `cargo build --release -p launchdeck`; `scripts/smoke-test.ps1` passes on it. A machine without the VC++ redistributable was not available, so that run was not made; instead the exe was checked to import no `vcruntime140`/`msvcp140`/`api-ms-win-crt-*` DLL
+- [x] Docs: DESIGN §17 · README build section · CHANGELOG · CHECKLIST · ADR-001 status
 - **Notes:** Hosting is decided (ADR-018). The CI workflows exist (FEAT-0012) and start running the Rust gate as soon as this item's `Cargo.toml` lands. **CI goes red the moment `Cargo.toml` lands unless the release exe already passes `scripts/smoke-test.ps1`**: GUI subsystem, `--version` and `--self-test` exiting 0. So the first workspace commit carries stub `--version`/`--self-test` that exit 0, or FEAT-0001 and FEAT-0004 merge together from the one M0 branch. Never weaken the smoke test to get green. Release packaging also needs `THIRD_PARTY_NOTICES.md` (`pwsh -File scripts/make-notices.ps1`).
 
 ### FEAT-0002 · The portable data folder is found, proven writable, or refused

@@ -687,6 +687,8 @@ launch-deck/
 
 `launchdeck-core`, `-vault`, `-sync` and `-macro` stay platform-agnostic, so they test anywhere and clippy on Linux catches Windows code that wandered out of `launchdeck-platform-win`.
 
+A crate joins the workspace in the milestone that first needs it. M0 has `apps/launchdeck`, `launchdeck-core`, `launchdeck-platform-win` and `launchdeck-log`.
+
 ---
 
 ## 18. Testing strategy

@@ -23,7 +23,7 @@ ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
 
 ## ADR-001 · A Cargo workspace of `launchdeck-*` crates, not a single crate
 
-**Status:** Proposed · **Milestone:** M0
+**Status:** Accepted (2026-12-14, FEAT-0001) · **Milestone:** M0
 
 **Context.** Windows code must stay isolated, and the job engine, vault, sync
 planner and macro model must be testable without Windows. A single crate makes

@@ -76,11 +76,10 @@ script and mouse macros, and has a supervisor that restarts it after a crash
 and resumes an unfinished startup. All of its data lives in `LaunchDeckData/`
 beside the exe.
 
-**Status: design only.** There is no code yet. The Cargo workspace and crates
-arrive in milestone M0 ([docs/ROADMAP.md](docs/ROADMAP.md)). The CI/CD
-workflows already exist ([docs/CI-CD.md](docs/CI-CD.md)) and skip their Rust
-steps until `Cargo.toml` does. Until then, the commands below describe the
-gate the project *will* have; say so rather than pretending to run them.
+**Status: milestone M0.** The Cargo workspace exists (FEAT-0001), so the gate
+below runs for real, and CI runs it on both forges
+([docs/CI-CD.md](docs/CI-CD.md)). Most crates arrive in later milestones
+([docs/ROADMAP.md](docs/ROADMAP.md)).
 Roadmap questions 1–13 were answered by the owner on 2026-12-13; question 14
 (when releases start) is open, and no question is ever answered in code.
 

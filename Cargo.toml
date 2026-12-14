@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/launchdeck",
+    "crates/launchdeck-core",
+    "crates/launchdeck-platform-win",
+    "crates/launchdeck-log",
+]
+
+# The version lives here and only here; scripts/update-version.ps1 moves it.
+# A `path` dependency never repeats it (docs/GOTCHAS.md, Release Pipeline).
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Every unsafe block carries a `// SAFETY:` comment (.claude/rules/rust.md).
+undocumented_unsafe_blocks = "deny"

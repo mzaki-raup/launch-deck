@@ -8,9 +8,8 @@ drives, containers and shares, and runs your scripts and mouse macros on a
 schedule, in real time or at startup. All of its data lives in a
 `LaunchDeckData/` folder next to the executable.
 
-**Status: design.** No code has been written yet. The proposal, design and
-roadmap are done and the open questions are answered; milestone M0
-(foundation and platform spikes) is next. What is planned, and how far it has got, is in
+**Status: milestone M0** (foundation and platform spikes) is under way. The
+Cargo workspace builds, but the app does nothing useful yet. What is planned, and how far it has got, is in
 [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/CHECKLIST.md](docs/CHECKLIST.md).
 
 ## What it will do
@@ -75,7 +74,8 @@ and exits rather than writing anywhere else.
 
 ## Build and run (from M0)
 
-These commands work once the Cargo workspace exists:
+From M0 the workspace exists. Until FEAT-0004 lands, only `--version` and a
+placeholder `--self-test` work:
 
 ```powershell
 cargo build --release -p launchdeck

@@ -30,7 +30,7 @@ Last updated: 2026-12-13
 
 | Item | State | Notes |
 |---|---|---|
-| Cargo workspace skeleton | Pending | FEAT-0001 |
+| Cargo workspace skeleton | Completed | FEAT-0001: gate green; release exe passes the smoke test and imports no VC++ runtime DLL; not run on a machine without the redistributable |
 | Portable data folder | Pending | FEAT-0002 |
 | Logging, crash report, redaction | Pending | FEAT-0003 |
 | Command line and `--self-test` | Pending | FEAT-0004 |
