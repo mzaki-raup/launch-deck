@@ -1,0 +1,105 @@
+# Launch Deck — Roadmap & Plan
+
+> Status: Draft v0.1 · 2026-12-13 · See [PROPOSAL.md](PROPOSAL.md) and [DESIGN.md](DESIGN.md)
+> Durations assume one developer working part-time. They are rough estimates, not commitments.
+
+## Milestones
+
+### M0 — Foundation and platform spikes (≈ 1–2 weeks)
+*Goal: a portable exe with a tray icon, and the risky Windows questions answered before anything is built on them.*
+
+- [ ] Cargo workspace skeleton (`launchdeck-core`, `launchdeck-platform-win`, `launchdeck-log` and `apps/launchdeck`).
+- [ ] Portable data-folder resolution with the writability probe; a clear error and exit when it isn't writable (no fallback).
+- [ ] Logging by category, and a crash report on panic, with redaction.
+- [ ] Command line: `--data-dir`, `--agent`, `--version`, `--help`, and `--self-test`.
+- [ ] Tray icon with Open Settings (placeholder), Pause all, Exit; single instance.
+- [ ] Spike 1: VeraCrypt mount/dismount from a non-elevated process ([DESIGN §5.6](DESIGN.md#56-prototype-spikes-m0-all--spike)).
+- [ ] Spike 2: exposure of the `/p` password in VeraCrypt's command line.
+- [ ] Spike 3: `WNetAddConnection2W` with saved Credential Manager credentials.
+- [ ] Spike 4: `notify` reliability on an SMB share.
+- [ ] Spike 5: low-level mouse hook and `SendInput` across DPI and monitors, and against an elevated window.
+- [ ] Spike 6: tray-balloon notifications without an AppUserModelID on Windows 11 and 10.
+
+**Exit criteria:** the agent idles in the tray at < 15 MB and ~0 % CPU; `--self-test` passes; the gate is green; every spike's finding is recorded as an ADR in [DECISIONS.md](DECISIONS.md), and spike 1 has settled whether mounts need admin rights (and, if so, proven the mount-helper task) and which VeraCrypt versions still mount TrueCrypt volumes (decided Q2, Q3).
+
+### M1 — Job engine, vault, secure mounts, script macros, supervisor (≈ 4–5 weeks)
+- [ ] Job model, `jobs.toml` loading with validation and helpful errors; dependency graph with cycle detection.
+- [ ] Scheduler: timer heap, schedule types and cron, conditions, missed-schedule catch-up, re-plan after resume and clock changes.
+- [ ] Runner pool and the retry policy (3 scheduled / 5 real-time, per-slot counting, retryable vs final failures).
+- [ ] Run history in `state\launchdeck.db`.
+- [ ] Vault: format, Argon2id + XChaCha20-Poly1305, create/unlock/lock/change password, recovery key, `.bak`, auto-lock; a minimal unlock window.
+- [ ] Mount jobs: VeraCrypt mount/dismount (idempotent), network share connect/disconnect; dismount on exit.
+- [ ] Script macros: every runtime in DESIGN §9.1, interpreter resolution, Job Objects, timeouts, captured output.
+- [ ] Startup sequence with the startup journal; **Start with Windows**.
+- [ ] Supervisor: heartbeat, crash and hang restart with backoff, resume from the journal, safe mode.
+- [ ] Daily error digest and per-job failure notifications.
+- [ ] Secret-leak test; perf-smoke tool and budgets in CI.
+
+### M2 — Sync engine (≈ 4–6 weeks)
+- [ ] Planner: scan, filters, change detection (metadata, metadata+hash, hash), rename detection.
+- [ ] State database per job.
+- [ ] Mirror, Contribute and Backup modes; one source to many targets.
+- [ ] Safety: target identity marker, empty-source guard, mass-deletion guard, versions folder with retention, atomic writes, `.ldtmp` clean-up, dry run.
+- [ ] Locked files, long paths, illegal names, FAT timestamp tolerance.
+- [ ] Real-time trigger: `notify` watchers, debouncing, overflow → full pass, polling verification for shares (per spike 4).
+- [ ] Bandwidth limit, pause on battery.
+- [ ] Sync test matrix and property tests (DESIGN §18).
+
+### M3 — Settings app (≈ 3–4 weeks)
+- [ ] `launchdeck.exe --settings` (egui) and the named-pipe IPC.
+- [ ] Dashboard, Jobs (with templates), Sync (plan preview, versions browser, restore), Vault, Mounts & Shares pages.
+- [ ] Script macro editor with Test run and live output.
+- [ ] History and Logs pages; Startup & Recovery; Notifications.
+- [ ] Confirmations for every destructive action.
+
+### M4 — Two-way sync, input macros, keep-awake (≈ 3–4 weeks)
+- [ ] Two-way sync with the state DB, conflict detection and every conflict policy; conflicts page.
+- [ ] Input macro recorder, review table, Test, Pick; playback options, stop hotkey, monitor-layout check, UIPI warning.
+- [ ] Keep-awake, jiggle and auto-click modes with their schedules.
+- [ ] Global hotkeys (run job, stop macros, panic dismount, pause all).
+- [ ] `--run` and `--dismount-all` command-line control.
+
+### M5 — Polish → v1.0 (≈ 3 weeks)
+- [ ] Opt-in block-level delta for large files (DESIGN §8.7), with its own test matrix.
+- [ ] Settings export/import (`.ldpack`), imported jobs disabled until reviewed.
+- [ ] Updater: manifest, SHA-256 + minisign, apply through the supervisor, rollback.
+- [ ] Suggested extras, top priority first: conditions UI, portable path tokens UI, panic dismount, history CSV export, job templates.
+- [ ] Docs: user guide with recipes ("mount and back up", "mirror to NAS nightly"), third-party notices.
+- [ ] Signed release build and update manifest.
+
+### Later (post-1.0, unordered)
+- A Windows service companion for jobs that must run before logon.
+- Volume Shadow Copy for locked files (needs elevation).
+- Per-format merge for two-way text conflicts.
+- Typed "send keys" steps in input macros (Q8) — never a keyboard recorder.
+- A cloud-API target (only if a real need appears).
+
+## Suggested build order inside M1
+
+```
+jobs.toml ─► Job model ─► Scheduler (one `schedule` trigger) ─► Runner ─► `macro.script` (cmd /c echo) ─► Run history
+                                                                              │
+                                    Vault ─► mount job (VeraCrypt) ◄──────────┘  then dependencies, retries, startup journal, supervisor
+```
+
+Get **one** scheduled `cmd /c echo` job running end to end, with its run recorded in history, before adding any other job kind.
+
+## Open questions
+
+All thirteen are answered (owner, 2026-12-13). Each answer is written into the
+document it changes; nothing here is waiting on the owner. A new question goes
+at the end of this list, numbered on, and is never answered in code.
+
+1. ~~**Unattended unlock vs portability.**~~ Answered: **unlock without asking** is the default — the vault key is wrapped with DPAPI per PC and Windows user; the master password is asked once on each new PC ([DESIGN §6.2](DESIGN.md#62-unlocking--decided-q1), ADR-016).
+2. ~~**Elevation for mounting.**~~ Answered: if spike 1 shows VeraCrypt needs admin rights, mounts run **elevated without user intervention** — the user approves an on-demand Task Scheduler task once, and an elevated helper performs each mount with no prompt ([DESIGN §5.3](DESIGN.md#53-encrypted-containers-veracrypt), ADR-020, superseding ADR-017).
+3. ~~**TrueCrypt.**~~ Answered: supported **only through an older VeraCrypt the user points at** (one that still has TrueCrypt mode), checked by version, with a warning about missing security fixes ([DESIGN §5.3](DESIGN.md#53-encrypted-containers-veracrypt), ADR-008 amended).
+4. ~~**Missed schedules.**~~ Answered: run **once** after the startup sequence, staggered, configurable per job (`catch_up = "once" | "skip"`) ([DESIGN §4.2](DESIGN.md#42-triggers)).
+5. ~~**Two-way conflict default.**~~ Answered: **keep both** ([DESIGN §8.5](DESIGN.md#85-two-way-conflicts)).
+6. ~~**Where deleted files go.**~~ Answered: the **versions folder on every target**, kept 30 days; never the Recycle Bin ([DESIGN §8.4](DESIGN.md#84-transfer-and-safety)).
+7. ~~**Anti-idle default.**~~ Answered: **keep-awake** by default; jiggle and auto-click as options ([DESIGN §9.3](DESIGN.md#93-keep-awake-and-anti-idle)).
+8. ~~**Keyboard macros.**~~ Answered: **out of v1**; later, typed "send keys" steps only, never a keyboard recorder ([PROPOSAL §4](PROPOSAL.md#4-non-goals-v1), ADR-014).
+9. ~~**Portable runtimes.**~~ Answered: **yes** — `LaunchDeckData\runtimes\` is searched after the job's own path and before `PATH`; read-only, nothing downloaded ([DESIGN §9.1](DESIGN.md#91-script-macros)).
+10. ~~**Windows 10.**~~ Answered: **Windows 10 22H2 and Windows 11** are both supported in v1 ([PROPOSAL §5](PROPOSAL.md#5-target-platform), ADR-019).
+11. ~~**Distribution and hosting.**~~ Answered: **the same setup as the sibling projects** — Forgejo `origin` with version authority, a GitHub mirror, CI on this machine, releases from `main`, SHA-256 + minisign, no code-signing certificate for now ([DESIGN §16](DESIGN.md#16-updater-m5), ADR-018).
+12. ~~**Language.**~~ Answered: **English only**; no locale files or translation keys.
+13. ~~**Digest timing.**~~ Answered: **at start and daily at 09:00**, as designed ([DESIGN §13.3](DESIGN.md#133-the-daily-error-digest)).

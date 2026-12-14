@@ -1,0 +1,276 @@
+# Launch Deck — work ledger
+
+Every unit of work has an **id**, lives under exactly one **task version**, and
+carries its own **checklist**.
+
+```
+/dev-task v0.0.1       every item under that task version
+/dev-task FEAT-0001    that one item, and nothing else
+```
+
+## Task versions are not app versions
+
+A heading here is **the owner's batch label** — a bag of work to be done
+together. It is not the application's release number, it does not have to
+match it, and nothing in this file moves `[workspace.package] version`. The
+app's number is decided by the release pipeline from the Conventional Commit
+types, whatever this file is called.
+
+So `## v0.0.1` here means "task batch v0.0.1". A batch may ship across two app
+releases, or three batches may ship in one. Where it is worth recording which
+release carried a batch, the heading gets a `> **Shipped in:**` note after the
+fact.
+
+Companion files, and what each is for:
+
+| File | Holds |
+|---|---|
+| **TASKS.md** (this file) | what is to be done, by id and by task version, with its checklist |
+| `CHANGELOG.md` | what was done, one line per change, under Unreleased until the app releases |
+| `CHECKLIST.md` | how far the roadmap milestones have got |
+
+---
+
+## Format
+
+### Ids
+
+`FEAT-0001` · `BUG-0001` · `CR-0001` — four digits, allocated once, **never
+reused and never renumbered**, because commits, branches and `CHANGELOG` lines
+point at them.
+
+| Prefix | Means |
+|---|---|
+| `FEAT` | new capability the user can see |
+| `BUG` | behaviour that contradicts its spec or crashes |
+| `CR` | change request: a deliberate change to existing behaviour that is neither new capability nor a defect (a changed default, a renamed label, a tightened guard, a dropped option) |
+
+The next free number per prefix:
+
+```bash
+grep -oE '^### (FEAT|BUG|CR)-[0-9]{4}' docs/TASKS.md | sort | tail -5
+```
+
+### Task version headings
+
+```
+  ## v0.0.1 — Planned
+  > **Shipped in:** app v0.1.0, 2027-01-15
+```
+
+(Indented here only so this example isn't itself matched as a heading — real
+headings start at column 0.)
+
+- The label is the owner's to choose: `v0.0.1`, `v3`, `sprint-11`, `2027-01`.
+  One token, no spaces. Keep one style across the file so sorting stays sane.
+- Status is `Planned`, `In-Progress`, or `Done <YYYY-MM-DD>` — "done" meaning
+  every item in the batch is `Completed`, not that the app released.
+- The optional `> **Shipped in:**` line records which app release carried the
+  batch, filled in afterwards. The task version is **never** renamed to match
+  the app's number, and `[workspace.package] version` is never edited by hand.
+- Unscheduled work sits under `## Backlog`. An item belongs to exactly one
+  heading; moving it means moving the whole `###` block.
+
+### An item
+
+```markdown
+  ### FEAT-0012 · Mirror sync stops when the target's identity marker is missing
+  - **State:** Pending · **Spec:** docs/DESIGN.md §8.4 · **Milestone:** M2
+  - **Branch:** feat/m2-sync-guards
+  - **Depends on:** FEAT-0011
+  - [ ] <step>
+  - [ ] <step>
+  - [ ] Test: <what it asserts>
+  - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+  - [ ] App: `--data-dir ./tmp-data` — <what to click or look at>
+  - [ ] Docs: DESIGN/spec · README · CHANGELOG · CHECKLIST · GOTCHAS
+  - **Notes:** <anything that would otherwise be lost>
+```
+
+Rules that keep the file honest:
+
+- **State** is `Pending`, `In-Progress`, `Completed` or `Blocked` — the same
+  vocabulary as `CHECKLIST.md`, plus `Blocked`. `Completed` only once every box
+  is ticked, with one exception: when the owner closes something with boxes
+  still open, the boxes **stay open** and the item's **Notes** says so and what
+  went unchecked. The State is the owner's call; the boxes are the record of
+  what was actually verified, and nothing may tick them on anyone's say-so.
+- The last four boxes (**Test**, **Gate**, **App**, **Docs**) are on every item
+  **that is still to be done**. A box is ticked only when that check actually
+  ran and passed. A check that cannot be made on this machine (no NAS, no
+  Windows 10, no VeraCrypt installed, no second monitor) is left unticked with
+  the reason in **Notes** — never ticked optimistically.
+- `Blocked` always has a reason in **Notes**.
+- **Depends on** names ids. A batch runs dependencies first.
+- `BUG` items get a reproducing test before the fix, so their **Test** box is
+  the first thing that goes green.
+- Optional fields: **Spec** (the DESIGN section or `docs/specs/<area>.md` the
+  item must match), **Milestone** (`M0`–`M5`, from `docs/ROADMAP.md`),
+  **Branch**, **Depends on**, **Source** (where the request came from) and
+  **Verified** (what the `Completed` claim rests on).
+- **Spike** items (M0) end in an ADR in `docs/DECISIONS.md`, not in a feature;
+  their **Test** box is the measurement the ADR records.
+
+### Commits
+
+Reference the id in the footer so history maps back to the ledger:
+
+```
+feat(launchdeck-platform-win): tray icon with Pause all and Exit
+
+Refs: FEAT-0005
+```
+
+### Latest Vacant/Free Task
+
+```
+Version : v0.0.1
+Features : FEAT-0012
+Bugs : BUG-0001
+Change Request : CR-0001
+```
+
+---
+
+## v0.0.1 — Planned
+
+Milestone M0 — foundation and platform spikes
+([ROADMAP.md](ROADMAP.md#m0--foundation-and-platform-spikes--12-weeks)). Nothing
+here may start until the owner says yes to M0.
+
+### FEAT-0001 · The Cargo workspace builds and the gate runs on it
+- **State:** Pending · **Spec:** docs/DESIGN.md §17 · **Milestone:** M0
+- [ ] Root `Cargo.toml` with `[workspace.package]` (version, edition 2024, MIT licence) and `[workspace.lints]`; members `apps/launchdeck`, `crates/launchdeck-core`, `crates/launchdeck-platform-win`, `crates/launchdeck-log` (the rest join in the milestone that needs them)
+- [ ] `apps/launchdeck` builds `launchdeck.exe`; release builds use the GUI subsystem, debug builds keep the console
+- [ ] `rust-toolchain.toml`, `.cargo/config.toml` (`+crt-static`) and `deny.toml` used as committed
+- [ ] Test: a manifest test fails on any `path` dependency that also carries a `version`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `cargo build --release -p launchdeck`; the exe runs from a copied folder on a machine without the VC++ redistributable (or say it could not be checked)
+- [ ] Docs: DESIGN §17 · README build section · CHANGELOG · CHECKLIST · ADR-001 status
+- **Notes:** Hosting is decided (ADR-018: Forgejo `origin`, GitHub mirror, CI on this machine); the CI workflows wait for the owner to create the repositories.
+
+### FEAT-0002 · The portable data folder is found, proven writable, or refused
+- **State:** Pending · **Spec:** docs/DESIGN.md §10.1 · **Milestone:** M0
+- **Depends on:** FEAT-0001
+- [ ] Resolve `LaunchDeckData/` beside the exe, or `--data-dir <path>`
+- [ ] Prove writability with a uniquely named probe file (`.ld-write-probe-<pid>-<counter>`), deleted on success
+- [ ] Not writable → a clear message naming the folder, exit non-zero, nothing created; no fallback location
+- [ ] Strip the `\\?\` prefix from stored and shown paths (keep it past 260 characters), on both sides of every `starts_with`
+- [ ] Test: resolution, the refusal, eight threads resolving the same folder at once, and the existing-path case of containment
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: run with `--data-dir ./tmp-data` and see the subtree created; run against a folder denied by ACL and see the message and no folder contents
+- [ ] Docs: DESIGN §10.1 · CHANGELOG · CHECKLIST · GOTCHAS if anything bites
+
+### FEAT-0003 · Logging by category, and a crash report on panic, with redaction
+- **State:** Pending · **Spec:** docs/DESIGN.md §13.1, §13.4, §12.3 · **Milestone:** M0
+- **Depends on:** FEAT-0002
+- [ ] `launchdeck-log`: `tracing` with one rolling file per category (start with activity, error, scheduler, supervisor, perf), levels from `config.toml` or defaults
+- [ ] Background log thread through a bounded channel; dropped-lines note when it can't keep up
+- [ ] Panic hook writes `crash/<date>-<time>.txt`: version, Windows build, message, backtrace, last 200 log lines, with `<data>`, `<app>` and `<home>` redacted
+- [ ] A redaction layer for values marked secret (used by mount command lines from M1)
+- [ ] Test: category routing, rotation, redaction of the data folder, exe folder and profile; a secret-marked value never reaches a file; a flush that waits for the line rather than relying on dropping the guard
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: run, see the category files appear; force a panic in a debug-only path and read the crash report
+- [ ] Docs: DESIGN §13 · CHANGELOG · CHECKLIST
+
+### FEAT-0004 · The command line, including `--self-test`
+- **State:** Pending · **Spec:** docs/DESIGN.md §3 (command line) · **Milestone:** M0
+- **Depends on:** FEAT-0002, FEAT-0003
+- [ ] `--data-dir`, `--agent`, `--version`, `--help`; an unknown flag is named, not ignored
+- [ ] `--self-test` (M0 scope): data folder, logging, config load; one flushed line per check, the check's name printed before its verdict; exit non-zero on any failure; no window, no tray icon. Later milestones add their checks (DESIGN §3)
+- [ ] Release exe attaches to the parent console for `--version`, `--help` and `--self-test` output
+- [ ] Test: each flag through the real exe; no test opens a window
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `launchdeck.exe --version` and `--self-test` from a terminal, against the release build
+- [ ] Docs: DESIGN §3 · README · CHANGELOG · CHECKLIST
+
+### FEAT-0005 · The tray icon and a single instance
+- **State:** Pending · **Spec:** docs/DESIGN.md §3, §5.5 · **Milestone:** M0
+- **Depends on:** FEAT-0004
+- [ ] `tray-icon` + `muda`: Open Settings (placeholder message for now), Pause all (no-op toggle until M1), Exit
+- [ ] Named mutex `Local\LaunchDeck`; a second launch hands over to the first instead of starting
+- [ ] A dead run's tray icon is removed on the next start without relying on a GUID tied to the exe's path
+- [ ] Hidden top-level window on the UI thread receives session and power broadcasts (logged in `activity`)
+- [ ] Test: the single-instance guard (tests that claim it take turns)
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: the menu works; a second launch doesn't add a second icon; after killing the process the old icon is gone on the next start; release build idles under 15 MB private working set and ~0 % CPU in Task Manager
+- [ ] Docs: DESIGN §5.5 · README · CHANGELOG · CHECKLIST
+
+### FEAT-0006 · Spike: VeraCrypt mount and dismount from a non-elevated process
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0
+- **Depends on:** FEAT-0001
+- [ ] Create a small test container with VeraCrypt (test password only, never a real one)
+- [ ] Mount it with `VeraCrypt.exe /q /s /v ... /l ... /p ...` from a medium-integrity process; dismount with `/d`
+- [ ] Record exit codes for success, wrong password, letter taken, already mounted
+- [ ] If mounting needs admin rights: register an on-demand task with **Run with highest privileges** (one UAC prompt), start it from the unelevated process through the Task Scheduler API with no prompt, and mount from it; confirm the drive letter is visible in the user's unelevated Explorer; record what happens when the exe path no longer matches the task (ADR-020)
+- [ ] Check whether VeraCrypt 1.26 mounts a TrueCrypt-format volume, and find the last VeraCrypt version with TrueCrypt mode (`/tc`) and how to read its version from the exe (ADR-008 amendment)
+- [ ] Test: the behaviour table, recorded in the ADR
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: each case done by hand
+- [ ] Docs: ADR in DECISIONS (amends ADR-008, ADR-020) · DESIGN §5.3 · CHANGELOG · CHECKLIST
+- **Notes:** Needs VeraCrypt installed on this machine; if it isn't, the item stays Blocked with that reason.
+
+### FEAT-0007 · Spike: how exposed is VeraCrypt's `/p` password
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.6 (spike 2), §14 · **Milestone:** M0
+- **Depends on:** FEAT-0006
+- [ ] From a second same-user process, read the VeraCrypt process command line while it mounts
+- [ ] Measure how long the process (and so the password) is visible
+- [ ] Try the alternatives: keyfile-only volumes, the `/p` omitted with a keyfile, and anything newer VeraCrypt versions offer
+- [ ] Test: the measurements, recorded in the ADR
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: by hand, with Process Explorer or `Get-CimInstance Win32_Process` showing the command line
+- [ ] Docs: ADR in DECISIONS · PROPOSAL §8 risk row · DESIGN §5.3, §14 · CHANGELOG · CHECKLIST
+
+### FEAT-0008 · Spike: connecting a share with a credential saved in Credential Manager
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.2, §5.6 (spike 3) · **Milestone:** M0
+- **Depends on:** FEAT-0001
+- [ ] `WNetAddConnection2W` with `NULL` user and password to a share whose server has a saved domain credential
+- [ ] The same with a generic credential, read with `CredReadW` and passed explicitly
+- [ ] Record the error codes for no credential, wrong credential, server unreachable, and an existing connection with other credentials (`ERROR_SESSION_CREDENTIAL_CONFLICT`)
+- [ ] Test: the behaviour table, recorded in the ADR
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: each case by hand against a real share
+- [ ] Docs: ADR in DECISIONS (amends ADR-006) · DESIGN §5.2 · CHANGELOG · CHECKLIST
+- **Notes:** Needs a NAS or another PC with a share; if none is reachable, Blocked with that reason.
+
+### FEAT-0009 · Spike: are file-change notifications reliable on an SMB share
+- **State:** Pending · **Spec:** docs/DESIGN.md §8.6, §5.6 (spike 4) · **Milestone:** M0
+- **Depends on:** FEAT-0001
+- [ ] `notify` watcher on a local folder and on a UNC share
+- [ ] From another machine: create, modify, rename and delete 1,000 files; count events received and missed
+- [ ] Drop the network for 30 s mid-run and see what the watcher reports afterwards
+- [ ] Test: the counts, recorded in the ADR, with the polling-verification default they justify
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: the run by hand
+- [ ] Docs: ADR in DECISIONS · DESIGN §8.6 · CHANGELOG · CHECKLIST
+- **Notes:** Needs a share and a second machine (or a VM); otherwise Blocked with that reason.
+
+### FEAT-0010 · Spike: mouse hook and `SendInput` across DPI, monitors and elevation
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.4, §5.6 (spike 5) · **Milestone:** M0
+- **Depends on:** FEAT-0001
+- [ ] `WH_MOUSE_LL` on a dedicated thread with its own message loop; record clicks with position, monitor and DPI
+- [ ] Replay with `SendInput` (`MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`) at 100 % and 150 %, and on a second monitor left of the primary (negative coordinates)
+- [ ] Replay against an elevated window and record what UIPI does
+- [ ] Test: recorded vs replayed coordinates, recorded in the ADR
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: by hand, on screen
+- [ ] Docs: ADR in DECISIONS (amends ADR-014) · DESIGN §5.4 · CHANGELOG · CHECKLIST
+- **Notes:** A second monitor may not be available; record that check as not made rather than skipping it silently.
+
+### FEAT-0011 · Spike: tray-balloon notifications without an AppUserModelID
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.5, §5.6 (spike 6) · **Milestone:** M0
+- **Depends on:** FEAT-0005
+- [ ] `Shell_NotifyIcon` with `NIF_INFO` from the portable exe with no AUMID registered
+- [ ] Check it shows as a toast, lands in the notification centre, and that a click reaches the agent
+- [ ] Check behaviour under Focus Assist / Do Not Disturb
+- [ ] Test: what showed on which Windows build, recorded in the ADR
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: by hand on Windows 11 and on Windows 10 22H2 (both supported, ADR-019; if no Windows 10 machine or VM is available, record that check as not made)
+- [ ] Docs: ADR in DECISIONS (amends ADR-013) · DESIGN §5.5 · CHANGELOG · CHECKLIST
+
+---
+
+## Backlog
+
+Nothing filed yet. Milestones M1–M5 are filed with `/milestone M<n> start`
+when they begin.

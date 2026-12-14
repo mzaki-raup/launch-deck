@@ -1,0 +1,120 @@
+# GOTCHAS.md
+
+Known mistakes and their fixes. Read the section for your area before starting
+work, and add new entries under the matching heading.
+
+An entry names the trap in bold, then gives the symptom as it actually
+appeared, then the fix. A section with no entries says so; do not invent one to
+fill it.
+
+The entries below were carried over from the owner's sibling projects
+(Zenith Desklet, and through it OmniToaster and HyperStack) on this same
+machine and toolchain. They are kept because they are true of this Windows box,
+this Rust edition and the kind of app Launch Deck is (portable, tray-resident,
+supervised, egui settings). Entries about code Launch Deck does not have
+(widgets, skins, the dock, fonts) were left behind. Where an entry names
+another project's file or id, that is where it was learned.
+
+Things the design already expects to bite — VeraCrypt's `/p` password, saved
+domain credentials that can't be read back, change notifications over SMB, UIPI
+against elevated windows — are M0 spikes in DESIGN §5.6, not gotchas. They earn
+an entry here once a spike or a bug actually shows the symptom.
+
+## Git, Merges and Releases
+- **Commit gates must check exit codes.** `cargo clippy ... | grep ... ; git commit` committed code with lint errors. Use `cargo clippy ... >/dev/null 2>&1 && git commit`, not a check on printed output.
+- **A merge resolution and its commit must be one `&&` chain, and the marker count a hard gate inside it.** A resolution script died, the `;` after it let `git add && git commit && git push` run anyway, and a merge with `<<<<<<<` in `CHANGELOG.md` reached `main`. Shape: `resolve && test "$(grep -c '^<<<<<<<\|^=======\|^>>>>>>>' docs/CHANGELOG.md)" = 0 && git commit …`.
+- **Never read a push's result through `| tail -1`.** A push is a gate: check its exit code and `git log -1 origin/main` after it.
+- **Never use `--no-verify` or `--no-gpg-sign`.** If GPG signing fails, fix the agent; don't bypass it.
+- **Two GnuPG installations share one `~/.gnupg` here.** The MSYS `gpg` on the Git Bash PATH can't read the keyboxd key store and reports `No secret key`, which looks like a lost key and is not. Only `C:\Program Files\GnuPG\bin\gpg.exe` sees the keys, and it is what `gpg.program` points git at. Probe signing with that full path.
+- **CHANGELOG conflict markers.** A merge left `<<<<<<<`, `=======` and `>>>>>>>` in the changelog for five releases. Run `grep -n '^<<<<<<<\|^=======\|^>>>>>>>' docs/CHANGELOG.md` before any merge commit. Never keep "both" sides: released sections belong to the release workflow.
+- **The commit type decides whether a change ships and whether anyone is told.** `docs`, `chore`, `refactor`, `test`, `ci`, `style` and `build` produce no release-note line; a user-visible change under one of them ships silently. A change to anything a user sees is `fix:` or `feat:`.
+- **A subject on a merge commit never reaches the release notes** (they are built with `--no-merges`). Keep a merge commit a plain merge and put the substance in its own commit.
+
+## Release Pipeline and Updater
+- **A `version` on a `path` dependency breaks the first minor release and nothing before it.** A caret requirement accepts every patch bump, so `{ version = "0.4.0", path = "…" }` survived until the workspace moved to 0.5.0 and the release build died with `failed to select a version for the requirement`. Never put both on one dependency; a manifest test fails the gate on it (FEAT-0001).
+- **A signed fixture must not be line-ending-normalised.** `* text=auto eol=lf` turned a CRLF `manifest.json` into LF and broke its signature on a fresh checkout. Mark signed or hashed fixtures `-text` in `.gitattributes` and check with `git ls-files --eol`.
+- **A file a script copies "if it exists" ships without it for as long as nobody notices.** `THIRD_PARTY_NOTICES.md` was missing from 33 releases. A required member of the zip makes the packaging script throw when absent.
+- **`cargo install cargo-about` installs nothing unless you ask for its `cli` feature.** It is `cargo install cargo-about --locked --features cli`. Its notices must ignore the workspace's own crates (`private = { ignore = true }`).
+- **A pipeline step that "skips when unconfigured" and exits 0 is indistinguishable from one that works.** Make a skip visible in the run summary, and an error once the thing has been configured.
+- **Have the signing key and `keys/minisign.pub` in place before the first `feat:` reaches `main`**, or every push re-attempts the same release and fails at signing.
+- **An out-of-memory CI failure looks like a code failure** (`could not compile <crate>`, the crate merely unlucky). If CI runs on this machine, check nothing else was building first, and pass `-j 4` in CI too.
+
+## Patch Scripts and Text Editing
+- **Any double-quoted shell string eats backticks, not only heredocs.** `python -c "...`code`..."` ran each backtick span as a command and blanked it, and the script still printed "updated". Use the Edit or Write tool for anything containing backticks or `$`; if a script is unavoidable, write it to a file and run that.
+- **Heredocs.** Use `<<'EOF'` (quoted). An unquoted heredoc expands `` `backticks` `` and `$name`. The Bash tool can also refuse a long quoted heredoc ("unexpected EOF"); write the script to a file instead.
+- **Python on Windows writes CRLF.** `open(p, 'w')` turns `\n` into `\r\n`, so a patched LF file comes back with every line changed. Open with `newline=''`; fix a damaged file with `sed -i 's/\r$//'`.
+- **Unicode escapes in Python.** `\u{b7}` in a Python string is an error. Put the character itself in the text, or use the editing tool.
+- **Windows paths in Python and TOML.** Use raw strings in Python (`r"C:\Users\..."`) and single-quoted literal strings in TOML (`path = 'C:\Users\...'`). A double-quoted TOML string processes `\U`, and an invalid escape fails the whole file with only a "TOML parse error". `jobs.toml` is full of user paths, so this will happen to users too — the loader's error must name the file and line.
+- **`grep -c` the markers after any re-run.** Make each patch step idempotent and test for a marker that exists only after that step; re-running a half-applied patch has duplicated whole functions.
+
+## Windows Environment and Build
+- **Paging file exhaustion.** `cargo test --workspace` can fail with "the paging file is too small" (os error 1455), then "found invalid metadata files" on every later run. Delete `target/debug` and use `-j 4`.
+- **`LNK1140: limit exceeded for program database`.** Usually a full disk or an oversized PDB, not code. Check free space first; delete `target/debug/incremental`. Don't set `CARGO_PROFILE_DEV_DEBUG=0` on the command line — it changes every fingerprint and rebuilds everything.
+- **Release build fails with "Access is denied".** A running exe keeps its own file locked. `Stop-Process -Name launchdeck -Force` first; with the supervisor and settings app there may be several processes.
+- **The CI runner (if it is a service) is LocalSystem, whose HKCU has no `Run` subkey.** Registry code that assumes the Run key exists works on every developer account and fails only on CI. Treat a missing key as "nothing set" and create it on write.
+- **PowerShell variable names ignore case.** `$P` and `$p` are one variable; a load script that stored processes in `$hogs` beside a `-Hogs` parameter left 32 busy loops running for an hour. Give variables names that differ by more than case, and check `Get-Process` after any load test.
+- **`pwsh -File script.ps1 -At a,b` passes one string, not an array.** Use `-Command` for array parameters. (Launch Deck's PowerShell runner builds argument lists — DESIGN §9.1 — so this applies to user scripts too.)
+
+## Build and Dependency Gotchas (Rust)
+- **CI runs `cargo deny check`, and its result does not depend on the branch.** A new RustSec advisory can turn yesterday's green branch red. Run it in the gate; the fix is usually `cargo update -p <crate>`, and say whether the code reaches the vulnerable path.
+- **A dependency's default features can fail `cargo deny` on a licence.** `egui`'s default `default_fonts` brought the Ubuntu font under a licence not on the allow list. Use `default-features = false` rather than an allow-list entry (ADR-009).
+- **Edition 2024 reserved keyword.** `gen` fails to parse; name it `generate`.
+- **Items after a test module.** Appending functions after `#[cfg(test)] mod tests` fails clippy. Insert before the test module.
+- **A running app makes `cargo test` test the previous build, and it reports green.** The only sign is one `Access is denied (os error 5)` line in the build log. Stop the app before testing, and treat any "Access is denied" from cargo as "these results are from the last build".
+- **Setting `[workspace.package] version` back to one already built leaves a stale exe**; `touch` the binary's `main.rs` and rebuild.
+- **A test must never open a window.** CI as a service in session 0 can't show one, and a test that blocks on it hangs the run until it is cancelled. Every test that runs the exe passes a flag that stops before any window.
+
+## Clippy and Lints
+- **Don't let lints pile up.** Fix them, or use a scoped `#[allow(...)]` with a reason. Never a crate-wide allow.
+- **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
+
+## Tray, Startup and Supervisor
+- **A tray GUID is tied to the exe's path, which a portable app does not keep.** Windows refuses the GUID from a moved exe. Record the icon's window instead and delete that window's icons on the next start, checking `IsWindow` first.
+- **Broadcast messages never reach a message-only window.** `WM_TIMECHANGE`, `WM_POWERBROADCAST` and `WM_SETTINGCHANGE` go to top-level windows; an `HWND_MESSAGE` window waits for ever without an error. Use a hidden zero-sized `WS_POPUP` top-level window for system events — the scheduler's re-plan after resume depends on it.
+- **A Rust exe is a console program unless it says otherwise.** Set `#![windows_subsystem = "windows"]` for release builds only, attach to the parent console for `--version`/`--help`/`--self-test`, and show startup failures in a message box when there is no console.
+- **Tests that claim a process-wide name must take turns.** Two tests claiming the single-instance mutex collide about one run in twenty. Serialise them; don't retry the run.
+- **Redacting one folder is not redacting the user's paths.** A crash report replaced the data folder but the supervisor's log line held the exe's full path, which is the data folder's parent. Redact both, and test with the real exe path.
+- **A hidden window may still be "visible".** A window parked off-screen at -32000 reads true from `IsWindowVisible`; check its rect.
+- **A window larger than 16,384 pixels in either direction can crash in the graphics driver** (`0xc000041d` in the Intel OpenGL driver, seen in an egui window). Clamp any window size that comes from outside — a saved settings-window size, the recorder overlay.
+
+## Settings App (egui)
+- **egui fixes a horizontal row's height when the row opens.** Set the field height before the row, or the label sits high.
+- **A `Label`'s text is its accesskit value, not its label.** Read `value()` for labels and `label()` for buttons in tests.
+- **egui can be driven through AccessKit / UI Automation** (Invoke, Toggle, RangeValue) for checks, but it can't scroll that way; use the real mouse wheel, arriving from a few pixels away each time.
+- **`egui_kittest` reports bounds in physical pixels; panes are in points.** Divide by the scale before comparing, and prove a layout test can fail.
+- **A page that builds its rows once must rebuild them when a setting changes which rows exist**, not only when the data changes.
+
+## Scheduler and Jobs
+- Nothing recorded yet.
+
+## Vault and Secrets
+- Nothing recorded yet.
+
+## Secure Mounts and Network Shares
+- Nothing recorded yet.
+
+## Sync Engine
+- Nothing recorded yet.
+
+## Script Macros and Child Processes
+- Nothing recorded yet.
+
+## Input Macros
+- Nothing recorded yet.
+
+## Logging
+- **Dropping a `tracing-appender` guard is not a flush you can rely on.** It waits about 1.1 s and returns silently; a self-test that read the log right after failed 4 runs in 20 under load. Wait for the line with a bounded loop.
+- **A test that unwraps a process-wide `init()` is order-dependent.** `tracing`'s global subscriber and any `OnceLock` are claimed by one test thread; the others get "already initialised". Tolerate a sibling having initialised first and assert the resulting state, or build a local instance.
+
+## Storage and Config
+- **`fs::canonicalize` on Windows returns a `\\?\` path, and it leaks** into logs and error messages. Strip it for anything stored or shown, but keep it past the 260-character limit.
+- **Stripping `\\?\` breaks every `starts_with` against a canonicalized path.** Strip both sides or neither; a test must cover a path that already exists, not only one that doesn't. The sync engine's "is this inside the source" checks are exactly this.
+- **Prove a folder writable by writing to it, with a probe name unique per call.** A fixed probe name made two threads resolving at once report "Access is denied" (os error 5) as "not writable". Use `<name>-<pid>-<counter>` and delete it on success.
+- **serde reads a struct from a JSON array as well as from an object**, and `deny_unknown_fields` doesn't stop it. Where a field must be a table or object, check the shape first.
+
+## Testing
+- **A flaky test is a failure you have not localised yet.** The first red run was the honest one.
+- **`cargo test --workspace` stops at the first failing test binary**, hiding every later one. Re-run with `--no-fail-fast` before reading the summary.
+- **A finding made with a broken tool is a finding about the tool.** A resize script that reused a variable (PowerShell ignores case) asked for 65,535-pixel windows and "found" a crash. Print what the tool actually did before reporting what the app did.
+- **A test's HTTP server that serves one connection at a time can time out the next request**, only sometimes, when the client holds a keep-alive connection. Serve each connection on its own thread. (Relevant to the updater's tests.)
+- **The CI runner sees different monitors from the desk.** Assert what Windows guarantees in every session, not what this desk shows — input-macro tests check the `SendInput` call list, not the screen.

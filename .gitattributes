@@ -1,0 +1,43 @@
+# Line endings are normalised to LF in the repository. Without this, this
+# machine's core.autocrlf=true rewrites every file it touches, so a one-line
+# patch arrives as "every line changed" and a real diff hides inside it -
+# docs/GOTCHAS.md records that happening in a sibling project.
+* text=auto eol=lf
+
+# Signed and hashed material: byte-exact, never translated. A CRLF in the
+# public key or a checksum file would be a verification failure found late,
+# in a release job, rather than here.
+keys/*.pub      -text
+*.minisig       -text
+SHA256SUMS.txt  -text
+
+# Windows scripts. PowerShell reads LF happily, so LF is safe and keeps diffs
+# clean. Batch files are the exception: cmd.exe mis-parses labels and GOTO in
+# LF-only .bat/.cmd files, and Launch Deck's test fixtures include them.
+*.ps1   text eol=lf
+*.psd1  text eol=lf
+*.psm1  text eol=lf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Rust, config, docs and scripts: LF, which is what rustfmt emits.
+*.rs    text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.csv   text eol=lf
+*.json  text eol=lf
+*.svg   text eol=lf
+*.py    text eol=lf
+*.js    text eol=lf
+
+# Binary, so git never tries to diff or translate them.
+*.png    binary
+*.ico    binary
+*.zip    binary
+*.ldpack binary
+*.ldv    binary
+*.hc     binary
+*.db     binary
+*.exe    binary
+*.jar    binary

@@ -1,0 +1,57 @@
+# cargo deny configuration. From M0 the gate runs `cargo deny check`, and CI
+# runs it too: advisories come from the RustSec database and move on their
+# own, so a branch that was green yesterday can fail today with no change of
+# its own (.claude/rules/testing.md).
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+# Every entry needs a reason, and a reason that says why the code does not
+# reach the problem — not merely that it is inconvenient to fix.
+ignore = []
+
+[licenses]
+version = 2
+# The project is MIT (LICENSE), so only permissive licences are allowed in.
+# A copyleft dependency needs an ADR before it is added (docs/DECISIONS.md).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# External wildcard requirements stay denied — they are how a build silently
+# changes under you. Intra-workspace `path` dependencies are exempt: the
+# version lives once in `[workspace.package]`.
+wildcards = "deny"
+allow-wildcard-paths = true
+# tokio stays out because the concurrency model is threads and channels
+# (ADR-003). OpenSSL stays out because a C-bound TLS stack breaks the static
+# portable build (ADR-004); the only HTTPS in v1 is the update check (M5).
+deny = [
+    { crate = "tokio", reason = "no async runtime in the agent (ADR-003); threads and crossbeam channels instead" },
+    { crate = "openssl-sys", reason = "a C-bound OpenSSL breaks the static portable build (ADR-004)" },
+]
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

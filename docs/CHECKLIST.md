@@ -1,0 +1,106 @@
+# Launch Deck — implementation checklist
+
+States: `Completed` · `In-Progress` · `Pending`. Update a line only after the
+work is verified (checks pass and the feature was exercised in the running
+app).
+
+The rows come from the milestones in [ROADMAP.md](ROADMAP.md); the exit
+criteria under each heading are that milestone's own, and no row in a
+milestone may read `Completed` until they all hold. The work itself, by id, is
+in [TASKS.md](TASKS.md).
+
+Last updated: 2026-12-13
+
+## Planning
+> **Done when:** the proposal, design and roadmap are written and reviewed by the owner, the open questions are answered, and the scaffolding points only at files that exist.
+
+| Item | State | Notes |
+|---|---|---|
+| Proposal | Completed | `docs/PROPOSAL.md`, from `Ideas.md` |
+| Design | Completed | `docs/DESIGN.md` §1–§18: jobs and triggers (§4), platform layer and spikes (§5), vault (§6), mounts (§7), sync (§8), macros (§9), supervisor (§12), logging and digest (§13), security model (§14) |
+| Roadmap and open questions | Completed | `docs/ROADMAP.md`, M0–M5, thirteen open questions |
+| Owner review of proposal and design | Pending | |
+| Open questions answered | Completed | All thirteen, 2026-12-13 — `docs/ROADMAP.md` → Open questions; ADR-016–020 added (ADR-017 superseded by ADR-020), ADR-004, -008 and -014 amended |
+| Agent scaffolding adapted from Zenith Desklet | Completed | `CLAUDE.md`, `.claude/` (rules, commands, agents, templates) |
+| Ledger files | Completed | `docs/TASKS.md` (M0 filed as FEAT-0001–0011), this file, `docs/CHANGELOG.md`, `docs/GOTCHAS.md`, `docs/DECISIONS.md` (ADR-001–015 Proposed, ADR-016, -018–020 Accepted, ADR-017 Superseded) |
+| Repository config | Completed | `.gitignore`, `.gitattributes`, `rust-toolchain.toml`, `.cargo/config.toml`, `deny.toml`, `LICENSE` (MIT). Not a git repository yet |
+
+## M0 — Foundation and platform spikes
+> **Exit criteria:** the agent idles in the tray at < 15 MB and ~0 % CPU; `--self-test` passes; the gate is green; every spike's finding is recorded as an ADR in DECISIONS.md, and spike 1 has settled whether mounts need admin rights (and, if so, proven the mount-helper task) and which VeraCrypt versions still mount TrueCrypt volumes (decided Q2, Q3).
+
+| Item | State | Notes |
+|---|---|---|
+| Cargo workspace skeleton | Pending | FEAT-0001 |
+| Portable data folder | Pending | FEAT-0002 |
+| Logging, crash report, redaction | Pending | FEAT-0003 |
+| Command line and `--self-test` | Pending | FEAT-0004 |
+| Tray icon and single instance | Pending | FEAT-0005 |
+| Spike: VeraCrypt non-elevated mount | Pending | FEAT-0006 |
+| Spike: `/p` password exposure | Pending | FEAT-0007 |
+| Spike: shares with saved credentials | Pending | FEAT-0008 |
+| Spike: `notify` on SMB | Pending | FEAT-0009 |
+| Spike: mouse hook and `SendInput` | Pending | FEAT-0010 |
+| Spike: tray-balloon notifications | Pending | FEAT-0011 |
+| CI skeleton | Pending | Hosting decided (ADR-018); waits for the repositories |
+
+## M1 — Job engine, vault, secure mounts, script macros, supervisor
+> **Exit criteria:** to be confirmed when M1 starts (`/milestone M1 start`).
+
+| Item | State | Notes |
+|---|---|---|
+| Job model, `jobs.toml`, dependency graph | Pending | |
+| Scheduler, conditions, catch-up | Pending | |
+| Runner and retry policy | Pending | |
+| Run history | Pending | |
+| Vault and unlock window | Pending | |
+| Mount jobs (VeraCrypt, shares) | Pending | |
+| Script macros and runtimes | Pending | |
+| Startup sequence, journal, Start with Windows | Pending | |
+| Supervisor and safe mode | Pending | |
+| Error digest and notifications | Pending | |
+| Secret-leak test, perf-smoke in CI | Pending | |
+
+## M2 — Sync engine
+> **Exit criteria:** to be confirmed when M2 starts.
+
+| Item | State | Notes |
+|---|---|---|
+| Planner, filters, change detection | Pending | |
+| State database | Pending | |
+| Mirror, Contribute, Backup; one-to-many | Pending | |
+| Safety guards, versions, atomic writes, dry run | Pending | |
+| Edge cases (locked, long paths, names, FAT time) | Pending | |
+| Real-time trigger and polling verification | Pending | |
+| Sync test matrix and property tests | Pending | |
+
+## M3 — Settings app
+> **Exit criteria:** to be confirmed when M3 starts.
+
+| Item | State | Notes |
+|---|---|---|
+| Settings process and IPC | Pending | |
+| Dashboard, Jobs, Sync, Vault, Mounts pages | Pending | |
+| Script macro editor | Pending | |
+| History, Logs, Startup & Recovery, Notifications | Pending | |
+
+## M4 — Two-way sync, input macros, keep-awake
+> **Exit criteria:** to be confirmed when M4 starts.
+
+| Item | State | Notes |
+|---|---|---|
+| Two-way sync and conflicts | Pending | |
+| Input macro recorder, review, playback | Pending | |
+| Keep-awake, jiggle, auto-click | Pending | |
+| Global hotkeys, `--run`, `--dismount-all` | Pending | |
+
+## M5 — Polish → v1.0
+> **Exit criteria:** PROPOSAL.md §9, success criteria for v1.0.
+
+| Item | State | Notes |
+|---|---|---|
+| Block-level delta | Pending | |
+| Settings export/import | Pending | |
+| Updater | Pending | |
+| Suggested extras | Pending | |
+| User guide, third-party notices | Pending | |
+| Signed release and update manifest | Pending | |

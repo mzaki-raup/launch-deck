@@ -1,0 +1,411 @@
+# Decisions (ADR log)
+
+**Last updated:** 2026-12-13
+
+One record per decision a later reader would otherwise have to guess at: a new
+dependency, an external program or endpoint, a storage format, a thread or
+process change, a platform restriction, a security boundary. Numbering
+continues from the last record in this file and is never reused. Use
+[.claude/templates/adr.md](../.claude/templates/adr.md).
+
+**Status** is `Proposed` until the owner approves it, `Accepted` once approved,
+`Implemented M<n>` once code lands against it, and `Superseded by ADR-0NN` when
+it is replaced — never silently edited. ADR-001–015 are **Proposed**: they
+restate decisions made in [DESIGN.md](DESIGN.md), and the M0 spikes may still
+change ADR-006, ADR-008, ADR-013 and ADR-014. ADR-016 and ADR-018–020 are
+**Accepted**: the owner answered the roadmap's open questions on 2026-12-13.
+ADR-017 is **Superseded** by ADR-020 because it misread the answer to Q2.
+ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
+
+---
+
+## ADR-001 · A Cargo workspace of `launchdeck-*` crates, not a single crate
+
+**Status:** Proposed · **Milestone:** M0
+
+**Context.** Windows code must stay isolated, and the job engine, vault, sync
+planner and macro model must be testable without Windows. A single crate makes
+those boundaries advisory only.
+
+**Decision.** A workspace (DESIGN §17): binary `apps/launchdeck` (package
+`launchdeck`, exe `launchdeck.exe`) and libraries `launchdeck-core`,
+`launchdeck-vault`, `launchdeck-sync`, `launchdeck-macro`,
+`launchdeck-platform-win`, `launchdeck-supervisor`, `launchdeck-log`,
+`launchdeck-settings`. The version lives once in `[workspace.package]`; `path`
+dependencies never repeat it.
+
+**Consequences.** More `Cargo.toml` files. Every gate command is
+`--workspace`. Clippy on Linux enforces that Windows code stays in
+`launchdeck-platform-win`.
+
+---
+
+## ADR-002 · One exe in three roles: supervisor, agent, settings
+
+**Status:** Proposed · **Milestone:** M1, M3
+
+**Context.** The agent must stay small and always on; the settings UI is heavy
+and rarely open; a crash must not leave containers half-mounted or the startup
+sequence half-done.
+
+**Decision.** `launchdeck.exe` with no flags is the supervisor; `--agent` runs
+the tray, scheduler, runner and vault; `--settings` runs the egui app on demand.
+Agent and settings talk over a named pipe (DESIGN §1, §3).
+
+**Consequences.** IPC to design and test. The vault key never crosses the pipe
+(DESIGN §6.4). Debugging uses `--agent` directly.
+
+---
+
+## ADR-003 · Threads and channels, no async runtime
+
+**Status:** Proposed · **Milestone:** M1
+
+**Context.** The agent waits for timers, file events and child processes; it
+does little networking (only SMB through the file system, and the update check).
+
+**Decision.** Named threads (UI, scheduler, runner pool, watcher, input, IPC,
+log) and `crossbeam-channel` (DESIGN §3). Blocking I/O on runner threads. No
+tokio; `deny.toml` bans it.
+
+**Consequences.** No `async fn` in library crates. Cancellation is explicit
+(a flag checked between files, Job Object termination for children).
+
+---
+
+## ADR-004 · Portable: one data folder beside the exe, no fallback, static CRT
+
+**Status:** Proposed · **Milestone:** M0
+
+**Context.** The product runs from a USB stick or a copied folder.
+
+**Decision.** All data in `LaunchDeckData\` beside the exe (or `--data-dir`).
+Not writable → a clear message and exit; no `%APPDATA%` fallback. The MSVC
+runtime is linked statically (`+crt-static` in `.cargo/config.toml`). The only
+write outside the folder is the HKCU `Run` value while *Start with Windows* is
+on.
+
+*Amended 2026-12-13 (owner, Q2):* if mounts need admin rights and the user
+turns on *Mount without prompts*, one on-demand Task Scheduler task is the
+second write outside the folder (ADR-020). Nothing else.
+
+**Consequences.** A slightly larger exe. A folder under `Program Files` is
+refused. Paths on the exe's own drive are stored with `{LD_DRIVE}`.
+
+---
+
+## ADR-005 · Vault: Argon2id key derivation, XChaCha20-Poly1305, wrapped vault key
+
+**Status:** Proposed · **Milestone:** M1
+
+**Context.** Container passwords must be stored so that a copy of the data
+folder reveals nothing without the master password.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **RustCrypto `argon2` + `chacha20poly1305`** | Pure Rust, audited primitives, no C toolchain, nonce-misuse margin of XChaCha | We own the file format |
+| `age` | Proven format | Passphrase mode uses scrypt; less control over key wrapping and DPAPI second wrap |
+| DPAPI only | No master password | Not portable at all |
+
+**Decision.** Argon2id (m = 64 MiB, t = 3, p = 1 to start, tuned in M1) derives
+a key-encryption key that wraps a random 256-bit vault key; entries are
+encrypted with XChaCha20-Poly1305, header as associated data (DESIGN §6.1).
+Secrets in memory are `secrecy`/`zeroize` types.
+
+**Consequences.** A format to version and fuzz. The header (wrapped key, wrap
+nonce, body nonce, KDF parameters) is the body's associated data, so a password
+change re-encrypts the small body too. A forgotten password is unrecoverable
+unless the recovery key was printed.
+
+---
+
+## ADR-006 · Network passwords stay in Windows Credential Manager
+
+**Status:** Proposed · **Milestone:** M1 (spike 3 in M0)
+
+**Context.** The idea says network passwords come from the OS.
+
+**Decision.** Launch Deck stores no network password. It connects with
+`WNetAddConnection2W` and `NULL` credentials, letting Windows apply the saved
+credential (DESIGN §5.2). Generic credentials, which can be read, are a
+fallback only if spike 3 shows it is needed.
+
+**Consequences.** The user manages share passwords in Windows. A share with no
+saved credential fails with a message pointing at Credential Manager.
+
+---
+
+## ADR-007 · SQLite (`rusqlite`, bundled) for run history and sync state
+
+**Status:** Proposed · **Milestone:** M1
+
+**Context.** Run history is queried by day, job and outcome (History page,
+daily digest); sync state is a large per-path table that must survive a crash
+mid-pass.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **SQLite via `rusqlite` (`bundled`)** | Transactions, queries, one file, crash-safe | C code compiled with `cc` |
+| `redb` | Pure Rust | Key-value only; the digest's queries become hand-written scans |
+| TOML/JSON files | Readable | Not crash-safe at 100,000 paths |
+
+**Decision.** `rusqlite` with `bundled` (static, so portability holds), one
+database `state\launchdeck.db`, WAL mode.
+
+**Consequences.** A C build step (MSVC is already required). Schema migrations
+versioned with the data folder's `format`.
+
+---
+
+## ADR-008 · VeraCrypt driven through its command line
+
+**Status:** Proposed · **Milestone:** M1 (spikes 1–2 in M0)
+
+**Context.** VeraCrypt has no stable library API for mounting on Windows.
+
+**Decision.** Run `VeraCrypt.exe /q /s ...` as a child process (DESIGN §5.3),
+check the exit code **and** the volume's appearance.
+
+*Amended 2026-12-13 (owner, Q3):* TrueCrypt volumes are supported only through
+an older VeraCrypt (one that still has TrueCrypt mode, 1.25.9 or earlier —
+spike 1 confirms the cut-off) that the user points at per mount job. The agent
+checks that exe's file version and refuses TrueCrypt mode on a VeraCrypt
+without it. The settings page warns that an old VeraCrypt lacks later security
+fixes.
+
+**Consequences.** The password is passed on the command line (`/p`) for the
+life of that process — measured in spike 2 and documented as a residual risk.
+Mount command lines are redacted in logs.
+
+---
+
+## ADR-009 · The settings app in egui, in its own process
+
+**Status:** Proposed · **Milestone:** M3
+
+**Decision.** `egui`/`eframe` with `default-features = false` (a default font
+feature brought a non-allowed licence in a sibling project), only while the
+window is open.
+
+**Consequences.** Continuous repaint doesn't matter (it exits when closed). The
+recorder overlay is a small separate window owned by the agent's input thread,
+not egui.
+
+---
+
+## ADR-010 · Sync: safety before cleverness; no CRDT or OT; delta later
+
+**Status:** Proposed · **Milestone:** M2, M4, M5
+
+**Context.** The idea lists Delta/rolling checksum, wholesale and timestamp
+sync, CRDT, OT, directionality and change detection.
+
+**Decision.** v1 ships Mirror, Contribute, Backup and Two-way with metadata,
+metadata+hash and hash detection and a per-job state DB, and the guards in
+DESIGN §8.4 (identity marker, empty source, mass deletion, versions, atomic
+writes, dry run). Two-way conflicts follow a policy, default keep both. CRDT and
+OT are non-goals (PROPOSAL §4): they merge edits inside one document, which is
+not what folder sync sees. Block-level delta comes in M5, opt-in, against stored
+signatures (DESIGN §8.7).
+
+**Consequences.** The first sync release recopies whole files. The guards cost
+a few extra checks per pass and are never bypassable.
+
+---
+
+## ADR-011 · Supervisor with heartbeat, backoff, startup journal and safe mode
+
+**Status:** Proposed · **Milestone:** M1
+
+**Decision.** As in the sibling projects: heartbeat every 5 s, restart backoff
+1/2/5/10/30 s, hang after 30 s, safe mode after 3 crashes in 2 min. New here:
+the **startup journal**, so a restarted agent resumes the startup sequence, and
+mount jobs that detect "already mounted" so a resume never mounts twice
+(DESIGN §7, §12).
+
+**Consequences.** Mount and sync jobs must be idempotent; tests prove it.
+
+---
+
+## ADR-012 · Logging local, by category, secrets never logged
+
+**Status:** Proposed · **Milestone:** M0, M1
+
+**Decision.** `tracing` with one rolling file per category (DESIGN §13), a
+background log thread, `redact = true` by default, mount command lines
+redacted, and a test that greps every log and crash report for the test
+passwords. Nothing uploaded.
+
+---
+
+## ADR-013 · Notifications through the tray balloon, no AppUserModelID
+
+**Status:** Proposed · **Milestone:** M1 (spike 6 in M0)
+
+**Context.** Proper toasts for an unpackaged app need an AUMID, registered in
+the registry or through a Start-menu shortcut — a write outside the data
+folder.
+
+**Decision.** Use `Shell_NotifyIcon` with `NIF_INFO`, which Windows 10/11 shows
+as a toast without registration (to be confirmed by spike 6).
+
+**Consequences.** No toast buttons or history grouping beyond what Windows
+gives balloon notifications.
+
+---
+
+## ADR-014 · Input macros are mouse-only
+
+**Status:** Proposed · **Milestone:** M4 (spike 5 in M0)
+
+**Decision.** `WH_MOUSE_LL` for recording and `SendInput` for playback, on a
+dedicated input thread that exists only while recording or playing. No keyboard
+hook in v1 (PROPOSAL §4).
+
+*Amended 2026-12-13 (owner, Q8):* a later version may add "send keys" steps
+that the user types into the review table; there will never be a keyboard
+recorder or keyboard hook.
+
+**Consequences.** Can't drive elevated windows (UIPI); the editor warns.
+Antivirus is less likely to flag a mouse-only hook than a keyboard one.
+
+---
+
+## ADR-015 · Updates verified by SHA-256 and minisign, applied by the supervisor
+
+**Status:** Proposed · **Milestone:** M5
+
+**Decision.** As in the sibling projects (DESIGN §16): only `keys/minisign.pub`
+is committed; the private key never enters the repository (`.gitignore`).
+
+**Consequences.** Release assets are a contract with every installed copy;
+renaming one breaks updates.
+
+---
+
+## ADR-016 · The vault unlocks without asking, through a per-PC DPAPI wrap
+
+**Status:** Accepted 2026-12-13 (owner, Q1) · **Milestone:** M1
+
+**Context.** Mounting at logon either needs the master password typed at every
+logon, or a way to open the vault unattended. Portability says the vault must
+still open anywhere with the master password.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **DPAPI wrap per PC and user, default on** | No prompt at logon; the folder still opens anywhere with the master password | Anyone signed in as that Windows user on that PC can use the vault |
+| Ask at logon | Strongest; fully portable | A prompt at every logon |
+| Ask when needed | Prompt only when a vault job runs | Startup mounts still prompt |
+
+**Decision.** `unlock = "this_pc"` is the default. The random vault key
+(ADR-005) is also wrapped with `CryptProtectData` (current user) into
+`vault\dpapi-<machine-sid-hash>.bin`. On a PC with no wrap, the master password
+is asked once and the wrap is written unless the user unticks "remember on this
+PC" (DESIGN §6.2). The other two modes remain options.
+
+**Consequences.** DPAPI calls live in `launchdeck-platform-win`. The Vault page
+states the trade-off, lists remembered PCs (inside the encrypted vault) and can
+forget the current one. A master-password change keeps every wrap valid,
+because the wraps hold the vault key, not the password.
+
+---
+
+## ADR-017 · Elevated mounts go through UAC, one prompt per mount
+
+**Status:** Superseded by ADR-020 (2026-12-13: this record misread the owner's answer to Q2 — the owner wants elevated mounts to run unattended, without a prompt) · **Milestone:** M1 (spike 1 in M0)
+
+**Context.** If VeraCrypt needs admin rights to mount, the HKCU `Run` autostart
+starts Launch Deck unelevated.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **UAC prompt per mount (`ShellExecuteExW` `runas`)** | Nothing installed outside the data folder; the agent stays unelevated | A prompt per elevated mount at logon |
+| Task Scheduler logon task, highest privileges | No prompt | A second write outside the folder; the whole agent runs elevated |
+
+**Decision.** UAC per mount, only for mounts that spike 1 shows need it. The
+agent keeps the process handle (`SEE_MASK_NOCLOSEPROCESS`) to read the exit
+code. A declined prompt is `cancelled` and is not retried.
+
+**Consequences.** The `Run` value stays the only write outside the data folder
+(ADR-004). Unattended logon is not fully silent when a mount needs elevation;
+the settings page marks such mounts.
+
+---
+
+## ADR-018 · Hosting and releases: as the sibling projects
+
+**Status:** Accepted 2026-12-13 (owner, Q11) · **Milestone:** M0 (CI), M5 (releases)
+
+**Decision.** Forgejo as `origin` holds version authority and runs the release
+workflow from `main`; GitHub is a public mirror, fast-forwarded by the release
+job; CI runs on this machine (so every workspace build in CI is `-j 4`). Each
+forge's build updates from its own forge. Releases carry SHA-256 checksums and a
+minisign signature (ADR-015); no Authenticode certificate for now, and the
+SmartScreen warning is an accepted risk.
+
+**Consequences.** Neither repository exists yet: the owner creates them and
+gives the URLs. Until then nobody runs `git init`, adds remotes or writes mirror
+scripts, and no URL is guessed.
+
+---
+
+## ADR-019 · Windows 10 22H2 and Windows 11 are both supported in v1
+
+**Status:** Accepted 2026-12-13 (owner, Q10) · **Milestone:** M0–M5
+
+**Decision.** v1 supports Windows 10 22H2 and Windows 11, x64. Nothing in the
+design needs a Windows 11-only API; anything that turns out to (found in a
+spike) needs a fallback that works on Windows 10, or a new ADR.
+
+**Consequences.** Spikes 5 and 6 (input and notifications) are checked on
+Windows 10 too where a machine or VM is available, and recorded as not checked
+where it isn't.
+
+---
+
+## ADR-020 · Elevated mounts run unattended through an on-demand task approved once
+
+**Status:** Accepted 2026-12-13 (owner, Q2: admin rights without user intervention) · **Milestone:** M1 (spike 1 in M0) · **Supersedes:** ADR-017
+
+**Context.** If VeraCrypt needs admin rights to mount, the agent (started
+unelevated from the HKCU `Run` value) can't mount at logon without a UAC
+prompt. The owner wants elevated mounts to run with no user intervention.
+Windows grants admin rights only after an administrator approves once; there
+is no supported way around that, and Launch Deck will not use a UAC bypass.
+
+**Options.**
+
+| Option | For | Against |
+|---|---|---|
+| **On-demand Task Scheduler task, highest privileges, running a narrow mount helper** | No prompt after one approval; only the helper is elevated | A second write outside the data folder; re-setup when the portable folder moves |
+| Logon task that runs the whole agent elevated | Simple | Shares and drives mapped elevated are invisible to the user's unelevated Explorer; every script runs as admin |
+| Windows service | Runs before logon | Needs an installer; against the portable goal (PROPOSAL §4) |
+| UAC prompt per mount (ADR-017) | Nothing outside the folder | Not unattended — what the owner rejected |
+
+**Decision.** With *Mount without prompts* on (one UAC prompt to set up),
+Launch Deck registers `\LaunchDeck\MountHelper-<hash of exe path>`: current
+user, interactive, Run with highest privileges, no trigger, action
+`launchdeck.exe --mount-helper --data-dir <folder>`. The unelevated agent runs
+it on demand through the Task Scheduler API. The helper verifies the agent on
+the pipe, accepts one structured mount or dismount request, builds VeraCrypt's
+arguments itself, reports the result and exits (DESIGN §5.3). Only used if
+spike 1 shows mounting needs admin rights.
+
+**Consequences.**
+- The task is the second write outside the data folder (ADR-004 amended),
+  removed when the option is turned off or Launch Deck is removed from the PC.
+- A moved or copied folder needs the one-time setup again on that PC.
+- The helper is a privileged entry point: it is reviewed as one
+  (`.claude/rules/security.md`), fuzzed on its request parser, and tested to
+  refuse a pipe server that isn't the registered `launchdeck.exe`.
+- Script macros keep their per-run UAC prompt for "run as admin"; this route
+  is for mounts only.
+- Task Scheduler COM calls live in `launchdeck-platform-win`.

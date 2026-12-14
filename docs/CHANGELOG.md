@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Launch Deck are recorded here. Once releases exist,
+the release workflow will prepend a section for every version it publishes,
+generated from the Conventional Commit subjects since the previous tag. Do not
+edit released sections by hand.
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+- Proposal, design and roadmap written from `Ideas.md` (`docs/PROPOSAL.md`, `docs/DESIGN.md`, `docs/ROADMAP.md`)
+- Design: jobs (mount, sync, macro) with triggers, conditions, dependencies and a retry policy of 3 attempts per scheduled run and 5 per real-time run
+- Design: an encrypted vault (Argon2id + XChaCha20-Poly1305) for container passwords; network passwords stay in Windows Credential Manager
+- Design: VeraCrypt mounting at startup with a startup journal, so a supervisor restart resumes an unfinished mount without mounting twice
+- Design: sync with Mirror, Contribute, Backup and Two-way modes, metadata/hash/state change detection, one source to many targets, real time with a polling fallback for shares, and safety guards (target identity marker, empty-source and mass-deletion guards, versions folder, dry run)
+- Design: script macros for cmd, batch, PowerShell, Python, Node.js, Java, cargo and custom interpreters; mouse-only input macros with a review table before saving; keep-awake and anti-idle modes
+- Design: logs by category, run history, and a daily error digest by job type for today and yesterday
+- Design decision: CRDT and Operational Transformation are non-goals for folder sync, and rolling-checksum delta moves to M5 (PROPOSAL §4, ADR-010)
+- Agent scaffolding adapted from Zenith Desklet: `CLAUDE.md` project section, `.claude/` rules, commands, agents and templates
+- Ledger files: `docs/TASKS.md` (M0 filed as FEAT-0001–FEAT-0011), `docs/CHECKLIST.md`, `docs/GOTCHAS.md`, `docs/DECISIONS.md` (ADR-001–ADR-015)
+- Repository config: `.gitattributes`, `rust-toolchain.toml`, `.cargo/config.toml`, `deny.toml`
+- Open questions answered by the owner: the vault unlocks without asking through a per-PC DPAPI wrap (ADR-016); mounts that need admin rights run unattended through an on-demand Task Scheduler task approved once, with only a narrow mount helper elevated (ADR-020, superseding ADR-017, which had misread the answer); TrueCrypt only through an older VeraCrypt the user points at (ADR-008 amended); missed schedules run once, staggered; two-way conflicts keep both; deleted files go to the versions folder on every target for 30 days; keep-awake is the default anti-idle mode; no keyboard input in v1 and never a keyboard recorder (ADR-014 amended); portable runtimes looked up read-only in `LaunchDeckData\runtimes\`; Windows 10 22H2 and Windows 11 supported (ADR-019); hosting as the sibling projects (ADR-018); English only; the digest at start and daily at 09:00
