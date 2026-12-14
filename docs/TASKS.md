@@ -127,7 +127,7 @@ Refs: FEAT-0005
 Version : v0.0.1
 Features : FEAT-0014
 Bugs : BUG-0001
-Change Request : CR-0001
+Change Request : CR-0002
 ```
 
 ---
@@ -140,16 +140,16 @@ here started when the owner said yes to M0 on 2026-12-14; it runs on the
 branch `feat/m0-foundation`, one commit per item.
 
 ### FEAT-0001 · The Cargo workspace builds and the gate runs on it
-- **State:** Completed · **Spec:** docs/DESIGN.md §17 · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §17 · **Milestone:** M0
 - **Branch:** feat/m0-foundation
 - [x] Root `Cargo.toml` with `[workspace.package]` (version, edition 2024, MIT licence) and `[workspace.lints]`; members `apps/launchdeck`, `crates/launchdeck-core`, `crates/launchdeck-platform-win`, `crates/launchdeck-log` (the rest join in the milestone that needs them)
 - [x] `apps/launchdeck` builds `launchdeck.exe`; release builds use the GUI subsystem, debug builds keep the console
 - [x] `rust-toolchain.toml`, `.cargo/config.toml` (`+crt-static`) and `deny.toml` used as committed
 - [x] Test: a manifest test fails on any `path` dependency that also carries a `version`
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test (the stub; FEAT-0004 makes it real)
-- [x] App: `cargo build --release -p launchdeck`; `scripts/smoke-test.ps1` passes on it. A machine without the VC++ redistributable was not available, so that run was not made; instead the exe was checked to import no `vcruntime140`/`msvcp140`/`api-ms-win-crt-*` DLL
+- [ ] App: `cargo build --release -p launchdeck`; the exe runs from a copied folder on a machine without the VC++ redistributable (or say it could not be checked)
 - [x] Docs: DESIGN §17 · README build section · CHANGELOG · CHECKLIST · ADR-001 status
-- **Notes:** Hosting is decided (ADR-018). The CI workflows exist (FEAT-0012) and start running the Rust gate as soon as this item's `Cargo.toml` lands. **CI goes red the moment `Cargo.toml` lands unless the release exe already passes `scripts/smoke-test.ps1`**: GUI subsystem, `--version` and `--self-test` exiting 0. So the first workspace commit carries stub `--version`/`--self-test` that exit 0, or FEAT-0001 and FEAT-0004 merge together from the one M0 branch. Never weaken the smoke test to get green. Release packaging also needs `THIRD_PARTY_NOTICES.md` (`pwsh -File scripts/make-notices.ps1`).
+- **Notes:** App box open: `cargo build --release -p launchdeck` and `scripts/smoke-test.ps1` passed, and the exe imports no `vcruntime140`/`msvcp140`/`api-ms-win-crt-*` DLL, but no machine without the VC++ redistributable was available to run it on (the owner's second PC may be one). Hosting is decided (ADR-018). The CI workflows exist (FEAT-0012) and start running the Rust gate as soon as this item's `Cargo.toml` lands. **CI goes red the moment `Cargo.toml` lands unless the release exe already passes `scripts/smoke-test.ps1`**: GUI subsystem, `--version` and `--self-test` exiting 0. So the first workspace commit carries stub `--version`/`--self-test` that exit 0, or FEAT-0001 and FEAT-0004 merge together from the one M0 branch. Never weaken the smoke test to get green. Release packaging also needs `THIRD_PARTY_NOTICES.md` (`pwsh -File scripts/make-notices.ps1`).
 
 ### FEAT-0002 · The portable data folder is found, proven writable, or refused
 - **State:** Pending · **Spec:** docs/DESIGN.md §10.1 · **Milestone:** M0
@@ -283,6 +283,19 @@ branch `feat/m0-foundation`, one commit per item.
 - [ ] App: first branch green on both forges; with publishing on, one release published, verified and mirrored (needs the repositories, the key and the secrets: docs/CI-CD.md setup guide)
 - [x] Docs: docs/CI-CD.md · keys/README.md · ADR-021 · DESIGN §16 · ROADMAP Q14 · CHANGELOG · CHECKLIST · README · rules (git, docs-and-release) · CLAUDE.md
 - **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. On 2026-12-14 `feat/m0-ci-cd` ran green on both forges and was merged; GitHub CI on `main` was green too, with the Rust steps skipped (no `Cargo.toml`). The App box stays open for the publishing half. Forgejo shows `::notice::`/`::warning::` lines only in step logs, not as annotations, so the guide now names the step to open. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
+
+### CR-0001 · The executable is named `LaunchDeck.exe`
+- **State:** Pending · **Spec:** docs/DESIGN.md §3, §16, §17 · ADR-021 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
+- **Source:** the owner, 2026-12-14
+- **Depends on:** FEAT-0001
+- [ ] `[[bin]] name = "LaunchDeck"` in `apps/launchdeck`; the Cargo package stays `launchdeck`, so `cargo run -p launchdeck` is unchanged
+- [ ] Every script, workflow, release asset, doc and rule that names `launchdeck.exe` names `LaunchDeck.exe` (ADR-021's asset list included); the portable zip, manifest and checksum file names are unchanged
+- [ ] Test: no tracked file outside the changelog's history names `launchdeck.exe`; `scripts/smoke-test.ps1` passes on `target/release/LaunchDeck.exe`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `cargo build --release -p launchdeck` produces `target/release/LaunchDeck.exe`; `--version` from a terminal
+- [ ] Docs: ADR-021 amendment · DESIGN §3, §16, §17 · README · CI-CD.md · rules · CHANGELOG · CHECKLIST
+- **Notes:** Changes the release-asset contract (ADR-021) before any release exists, which is the only time it is free: once the M5 updater ships, renaming an asset breaks every installed copy. Windows file names ignore case, so `Stop-Process -Name launchdeck` and the single-instance mutex are unaffected; release download URLs do not ignore case.
 
 ---
 
