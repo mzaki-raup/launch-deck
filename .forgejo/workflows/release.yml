@@ -15,7 +15,7 @@ name: Release
 # Assets published per release - a contract the in-app updater (DESIGN §16)
 # reads by name; renaming one breaks every installed copy:
 #
-#   launchdeck.exe                          bare executable
+#   LaunchDeck.exe                          bare executable
 #   launchdeck-<version>-windows-x64.zip    manual update (exe + README.txt + LICENSE + notices + notes)
 #   manifest.json                           version, channel, assets with size + sha256
 #   manifest.json.minisig                   Ed25519 signature of manifest.json

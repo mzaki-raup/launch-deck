@@ -101,7 +101,7 @@ non-negotiables:
 
 - **From M0, Launch Deck is a Cargo workspace.**
   - The binary is `apps/launchdeck` (package `launchdeck`, exe
-    `launchdeck.exe`).
+    `LaunchDeck.exe`).
   - The library crates are `launchdeck-core`, `launchdeck-vault`,
     `launchdeck-sync`, `launchdeck-macro`, `launchdeck-platform-win`,
     `launchdeck-supervisor`, `launchdeck-log` and `launchdeck-settings`

@@ -103,7 +103,7 @@ measured by the perf-smoke test.
 - Delete `target/debug/incremental` after long build sessions. Never set
   `CARGO_PROFILE_DEV_DEBUG=0` on the command line.
 - Keep `.cargo/config.toml` (`+crt-static`) so the MSVC build stays portable.
-- A running `launchdeck.exe` locks its own file, so a build fails with "Access
+- A running `LaunchDeck.exe` locks its own file, so a build fails with "Access
   is denied" while an instance is open. Stop it first:
 
 ```powershell

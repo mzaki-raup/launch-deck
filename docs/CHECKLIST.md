@@ -31,7 +31,7 @@ Last updated: 2026-12-13
 | Item | State | Notes |
 |---|---|---|
 | Cargo workspace skeleton | In-Progress | FEAT-0001: gate green; release exe passes the smoke test and imports no VC++ runtime DLL; **not made:** a run on a machine without the VC++ redistributable |
-| Executable named `LaunchDeck.exe` | Pending | CR-0001 |
+| Executable named `LaunchDeck.exe` | Completed | CR-0001: binary, scripts, workflows, ADR-021 assets, docs and rules renamed; smoke test passes on `LaunchDeck.exe` |
 | Portable data folder | Pending | FEAT-0002 |
 | Logging, crash report, redaction | Pending | FEAT-0003 |
 | Command line and `--self-test` | Pending | FEAT-0004 |

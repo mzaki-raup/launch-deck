@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Regenerates THIRD_PARTY_NOTICES.md, the licence notices the portable zip
-  carries, from the crates linked into launchdeck.exe.
+  carries, from the crates linked into LaunchDeck.exe.
 
 .DESCRIPTION
   Runs cargo-about with `about.toml` (which licences are accepted, which

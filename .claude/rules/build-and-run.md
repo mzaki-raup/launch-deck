@@ -4,7 +4,7 @@
 yet. M0 creates it ([docs/ROADMAP.md](../../docs/ROADMAP.md)), with the layout
 in [DESIGN §17](../../docs/DESIGN.md#17-cargo-workspace-layout-proposed). The
 binary crate is `apps/launchdeck` (package `launchdeck`, exe
-`launchdeck.exe`). The library crates are listed in [00-index.md](00-index.md).
+`LaunchDeck.exe`). The library crates are listed in [00-index.md](00-index.md).
 
 ## Build and run
 
@@ -12,7 +12,7 @@ binary crate is `apps/launchdeck` (package `launchdeck`, exe
 cargo build --release -p launchdeck
 ```
 
-This produces `target/release/launchdeck.exe`.
+This produces `target/release/LaunchDeck.exe`.
 
 ```bash
 cargo run -p launchdeck -- --data-dir ./tmp-data
@@ -51,11 +51,11 @@ whole workspace; see [testing.md](testing.md).
 
 | Invocation | Role |
 |---|---|
-| `launchdeck.exe` | **Supervisor**. Starts `--agent`, watches it, restarts it with backoff, and switches to safe mode after a crash loop. |
-| `launchdeck.exe --agent` | The tray, scheduler, triggers, runner, vault and history. |
-| `launchdeck.exe --settings` | The settings app, started on demand. |
-| `launchdeck.exe --run "<job>"` | Asks the running agent to run a job. |
-| `launchdeck.exe --self-test` | The headless smoke check. |
+| `LaunchDeck.exe` | **Supervisor**. Starts `--agent`, watches it, restarts it with backoff, and switches to safe mode after a crash loop. |
+| `LaunchDeck.exe --agent` | The tray, scheduler, triggers, runner, vault and history. |
+| `LaunchDeck.exe --settings` | The settings app, started on demand. |
+| `LaunchDeck.exe --run "<job>"` | Asks the running agent to run a job. |
+| `LaunchDeck.exe --self-test` | The headless smoke check. |
 
 While developing, a plain run goes through the supervisor, as a user's copy
 would. Pass `--agent` when you want one process, so a debugger or a panic
@@ -64,7 +64,7 @@ backtrace isn't swallowed by a restart.
 ## Running the app while developing
 
 - **Stop old instances before you build.**
-  - A running `launchdeck.exe` locks its own file, so a build fails with
+  - A running `LaunchDeck.exe` locks its own file, so a build fails with
     "Access is denied" while an old instance is open.
   - Worse, `cargo test` quietly tests the previous build.
   - The supervisor and the settings app mean there may be three processes to
@@ -95,7 +95,7 @@ The numbers in
 [DESIGN §15](../../docs/DESIGN.md#15-performance-budget) are checked two ways:
 
 - by the perf-smoke tool (`tools/perf-smoke`, from M1)
-- by eye in Task Manager: the private working set and CPU of `launchdeck.exe`
+- by eye in Task Manager: the private working set and CPU of `LaunchDeck.exe`
   with a fixed `jobs.toml`, after a minute of idling
 
 Always measure a release build. A debug build's numbers mean nothing.

@@ -10,12 +10,12 @@
 ## 1. Architecture at a glance
 
 ```
-┌──────────── launchdeck.exe (supervisor, ~2 MB; started at Windows logon if enabled) ───────────┐
+┌──────────── LaunchDeck.exe (supervisor, ~2 MB; started at Windows logon if enabled) ───────────┐
 │ single-instance mutex · spawns/watches agent · heartbeat · restart with backoff · safe mode    │
 └───────────────┬────────────────────────────────────────────────────────────────────────────────┘
-                │ spawns `launchdeck.exe --agent`, waits on process handle + heartbeat pipe
+                │ spawns `LaunchDeck.exe --agent`, waits on process handle + heartbeat pipe
                 ▼
-┌──────────────────────────── launchdeck.exe --agent (tray-resident) ────────────────────────────┐
+┌──────────────────────────── LaunchDeck.exe --agent (tray-resident) ────────────────────────────┐
 │                                                                                                │
 │  ┌──────────────┐  due / event  ┌──────────────┐   run request   ┌──────────────────────────┐  │
 │  │  Triggers    │ ────────────► │  Scheduler   │ ──────────────► │  Runner                  │  │
@@ -33,7 +33,7 @@
 └──────────────────────────────────────────────────────────────────────┼─────────────────────────┘
                                                                        │
                                     ┌──────────────────────────────────┴───────┐
-                                    │ launchdeck.exe --settings (on demand,    │
+                                    │ LaunchDeck.exe --settings (on demand,    │
                                     │ exits when closed → zero cost when idle) │
                                     └──────────────────────────────────────────┘
 ```
@@ -78,9 +78,9 @@
 
 | Process | Role | Lifetime |
 |---|---|---|
-| **Supervisor** (`launchdeck.exe`) | Holds the single-instance mutex `Local\LaunchDeck`, starts and watches the agent, restarts it after a crash or hang. No UI, no jobs, no vault. | From launch (or logon) until the user chooses **Exit**. |
-| **Agent** (`launchdeck.exe --agent`) | Tray, scheduler, triggers, runner, vault, history. | Restarted by the supervisor if it crashes. |
-| **Settings** (`launchdeck.exe --settings`) | The settings window, the macro recorder's review table, the log viewer. | Only while open. |
+| **Supervisor** (`LaunchDeck.exe`) | Holds the single-instance mutex `Local\LaunchDeck`, starts and watches the agent, restarts it after a crash or hang. No UI, no jobs, no vault. | From launch (or logon) until the user chooses **Exit**. |
+| **Agent** (`LaunchDeck.exe --agent`) | Tray, scheduler, triggers, runner, vault, history. | Restarted by the supervisor if it crashes. |
+| **Settings** (`LaunchDeck.exe --settings`) | The settings window, the macro recorder's review table, the log viewer. | Only while open. |
 | **Children** | Script interpreters, `VeraCrypt.exe`, `cmd.exe`. | Per run, inside a Job Object so they die with the agent if it is killed (§9.1). |
 
 **Command line**
@@ -195,9 +195,9 @@ All of it lives in `launchdeck-platform-win` (§17).
 - Exit codes and the volume appearing (drive letter present and its volume serial matching the last mount) are both checked; a zero exit without the drive is a failure.
 - **⚗ SPIKE:** whether mounting needs elevation on a normal VeraCrypt install; whether `/p` on the command line is readable by other processes of the same user (it is, through the process command line, for the life of the process — the spike measures how long that window is); whether VeraCrypt 1.26 still mounts TrueCrypt volumes (TrueCrypt mode is reported removed in 1.26; spike 1 confirms).
 - **Elevation ✔ Decided (Q2, ADR-020): unattended, no prompt at mount time.** Only needed if spike 1 shows VeraCrypt mounting needs admin rights; if it doesn't, none of this exists.
-  - **One-time setup, with consent.** Windows never grants admin rights without an administrator approving once — anything else would be a UAC bypass. So turning on **Mount without prompts** (Settings → Mounts & Shares, offered the first time a mount needs elevation) shows **one** UAC prompt, during which Launch Deck registers a Task Scheduler task `\LaunchDeck\MountHelper-<hash of exe path>`: principal the current user, interactive logon, **Run with highest privileges**, no trigger (on demand only), action `launchdeck.exe --mount-helper --data-dir <data folder>`. After that, mounts need no prompt, at logon or later.
+  - **One-time setup, with consent.** Windows never grants admin rights without an administrator approving once — anything else would be a UAC bypass. So turning on **Mount without prompts** (Settings → Mounts & Shares, offered the first time a mount needs elevation) shows **one** UAC prompt, during which Launch Deck registers a Task Scheduler task `\LaunchDeck\MountHelper-<hash of exe path>`: principal the current user, interactive logon, **Run with highest privileges**, no trigger (on demand only), action `LaunchDeck.exe --mount-helper --data-dir <data folder>`. After that, mounts need no prompt, at logon or later.
   - **Only the mount runs elevated, not the agent.** The agent stays unelevated and starts the task on demand through the Task Scheduler API (a user may run their own task). Running the whole agent elevated was rejected: drives and shares mapped by an elevated process are invisible to the user's unelevated Explorer and apps (separate logon sessions), and every script macro would run as admin too.
-  - **The helper is a narrow broker.** `--mount-helper` connects back to the agent's named pipe, checks the pipe server is `launchdeck.exe` at the registered path running as the same user (`GetNamedPipeServerProcessId`), accepts only `mount` and `dismount` requests with structured fields (volume path, letter, PIM, hash, keyfile paths, read-only, TrueCrypt flag), builds the VeraCrypt command line itself from those fields, returns the exit code and whether the volume appeared, and exits. It never runs anything else and never takes a raw command line. The password reaches it over the pipe only, never as a task argument.
+  - **The helper is a narrow broker.** `--mount-helper` connects back to the agent's named pipe, checks the pipe server is `LaunchDeck.exe` at the registered path running as the same user (`GetNamedPipeServerProcessId`), accepts only `mount` and `dismount` requests with structured fields (volume path, letter, PIM, hash, keyfile paths, read-only, TrueCrypt flag), builds the VeraCrypt command line itself from those fields, returns the exit code and whether the volume appeared, and exits. It never runs anything else and never takes a raw command line. The password reaches it over the pipe only, never as a task argument.
   - **Portable folder moved or copied.** The task names the exe path it was registered for. If the agent finds no task for its own path, elevated mounts are `blocked` with "Mount without prompts isn't set up on this PC for this folder" and a one-click re-setup (one UAC prompt). Turning the option off, or **Remove Launch Deck from this PC**, deletes the task.
   - Without the option on, an elevated mount falls back to a UAC prompt per mount (`ShellExecuteExW` `runas`); a declined prompt is `cancelled`, not retried.
 - **TrueCrypt ✔ Decided (Q3).** Supported only through an older VeraCrypt (1.25.9 or earlier, which still has TrueCrypt mode `/tc`) that the user points at, per mount job: `veracrypt_path` plus `truecrypt = true`. The agent reads the chosen exe's file version and refuses `truecrypt = true` with a VeraCrypt that lacks TrueCrypt mode, naming the version it found. The settings page warns that an older VeraCrypt lacks later security fixes and suggests converting the volume to VeraCrypt format. Spike 1 confirms the cut-off version.
@@ -532,7 +532,7 @@ triggers = [{ schedule = "daily at 23:30" }]
 
 ## 11. Settings application
 
-`launchdeck.exe --settings`, egui, one window, talks to the agent over the named pipe.
+`LaunchDeck.exe --settings`, egui, one window, talks to the agent over the named pipe.
 
 | Page | What it does |
 |---|---|
@@ -660,7 +660,7 @@ A `perf-smoke` test (from M1) runs the agent with a fixed `jobs.toml` for 60 s a
 
 As in the owner's sibling projects: an update manifest on the release forge, SHA-256 and minisign (`keys/minisign.pub`, the only key ever committed) verified before the supervisor replaces the exe; the old exe kept as `launchdeck.old.exe` and restored if the new one crash-loops. Check on demand from About, and optionally weekly. **✔ Decided (Q11):** the same setup as the sibling projects — Forgejo as `origin` with version authority, a GitHub mirror, CI on this machine, releases published from `main`, each forge's build updating from its own forge. No Authenticode certificate for now; SHA-256 and minisign are published instead, and the SmartScreen warning is an accepted risk (ADR-018).
 
-**Release assets** (ADR-021, a contract the updater reads by name): `launchdeck.exe`; `launchdeck-<version>-windows-x64.zip` (exe, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, notes); `manifest.json` (schema 1: product, version, channel, tag, `notes_url`, `min_supported_version`, `data_schema`, and each asset's name, URL, size and SHA-256); `manifest.json.minisig`; `SHA256SUMS.txt`; `CHANGELOG-<version>.md`. The release build sets `LAUNCHDECK_RELEASE_REPO` to the forge it publishes to; the updater bakes it in as `[launchdeck-update-source=<url>]`, which release verification checks (FEAT-0013). Pipelines: [CI-CD.md](CI-CD.md).
+**Release assets** (ADR-021, a contract the updater reads by name): `LaunchDeck.exe`; `launchdeck-<version>-windows-x64.zip` (exe, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, notes); `manifest.json` (schema 1: product, version, channel, tag, `notes_url`, `min_supported_version`, `data_schema`, and each asset's name, URL, size and SHA-256); `manifest.json.minisig`; `SHA256SUMS.txt`; `CHANGELOG-<version>.md`. The release build sets `LAUNCHDECK_RELEASE_REPO` to the forge it publishes to; the updater bakes it in as `[launchdeck-update-source=<url>]`, which release verification checks (FEAT-0013). Pipelines: [CI-CD.md](CI-CD.md).
 
 ---
 
@@ -701,5 +701,5 @@ A crate joins the workspace in the milestone that first needs it. M0 has `apps/l
 - **Supervisor tests:** a test agent that panics, hangs or exits on command — restart, backoff, hang detection, safe mode, startup-journal resume without a double mount.
 - **No test opens a window or sends real input to the desktop**; input playback is tested against a recorded `SendInput` call list.
 - **Perf smoke:** §15.
-- **Mount helper (ADR-020):** refuses a pipe server that isn't the registered `launchdeck.exe`; refuses any request but structured mount/dismount; never puts a field into VeraCrypt's arguments unescaped. Tests run the helper unelevated against a fake VeraCrypt exe; the real task is checked by hand.
+- **Mount helper (ADR-020):** refuses a pipe server that isn't the registered `LaunchDeck.exe`; refuses any request but structured mount/dismount; never puts a field into VeraCrypt's arguments unescaped. Tests run the helper unelevated against a fake VeraCrypt exe; the real task is checked by hand.
 - **Fuzzing (`cargo fuzz`):** the TOML loaders, the vault parser, the `.ldpack` importer, the mount helper's request parser.

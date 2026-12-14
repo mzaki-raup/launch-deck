@@ -100,7 +100,7 @@ $version = $Tag -replace '^v', ''
 $assets = @{}
 foreach ($a in $release.assets) { $assets[$a.name] = $a }
 
-$required = @("launchdeck.exe", "launchdeck-$version-windows-x64.zip", "manifest.json", "manifest.json.minisig", "SHA256SUMS.txt", "CHANGELOG-$version.md")
+$required = @("LaunchDeck.exe", "launchdeck-$version-windows-x64.zip", "manifest.json", "manifest.json.minisig", "SHA256SUMS.txt", "CHANGELOG-$version.md")
 $missing = @($required | Where-Object { -not $assets.ContainsKey($_) })
 if ($missing.Count) { throw "Release $Tag lacks required assets: $($missing -join ', ')" }
 
@@ -160,13 +160,13 @@ try {
   }
 
   if ($SkipBakedSource) {
-    Write-Host "::warning::Not checking the update source baked into launchdeck.exe (-SkipBakedSource): the updater does not exist yet (FEAT-0013)."
+    Write-Host "::warning::Not checking the update source baked into LaunchDeck.exe (-SkipBakedSource): the updater does not exist yet (FEAT-0013)."
   } elseif ($exePath) {
     # The marker, not the bare address: it names only the forge the exe was built for.
     if (-not (Test-ContainsText $exePath "[launchdeck-update-source=$repoUrl]")) {
-      throw "launchdeck.exe does not carry the update source $repoUrl, so it would look for its updates on another forge."
+      throw "LaunchDeck.exe does not carry the update source $repoUrl, so it would look for its updates on another forge."
     }
-    Write-Host "launchdeck.exe carries its update source, $repoUrl"
+    Write-Host "LaunchDeck.exe carries its update source, $repoUrl"
   }
 
   if (-not $NoSelfTest -and $exePath -and $IsWindows) {
@@ -178,7 +178,7 @@ try {
     $data = Join-Path $work "data"
     $p = Start-Process -FilePath $exePath -ArgumentList @('--self-test', '--data-dir', $data) -Wait -PassThru -NoNewWindow
     if ($p.ExitCode -ne 0) { throw "Downloaded exe failed --self-test with exit code $($p.ExitCode)." }
-    Write-Host "launchdeck.exe --version and --self-test OK"
+    Write-Host "LaunchDeck.exe --version and --self-test OK"
   }
 
   Write-Host "Release $Tag verified: $($required.Count) assets, signed manifest, hashes and self-test all OK."

@@ -30,7 +30,7 @@ planner and macro model must be testable without Windows. A single crate makes
 those boundaries advisory only.
 
 **Decision.** A workspace (DESIGN §17): binary `apps/launchdeck` (package
-`launchdeck`, exe `launchdeck.exe`) and libraries `launchdeck-core`,
+`launchdeck`, exe `LaunchDeck.exe`) and libraries `launchdeck-core`,
 `launchdeck-vault`, `launchdeck-sync`, `launchdeck-macro`,
 `launchdeck-platform-win`, `launchdeck-supervisor`, `launchdeck-log`,
 `launchdeck-settings`. The version lives once in `[workspace.package]`; `path`
@@ -50,7 +50,7 @@ dependencies never repeat it.
 and rarely open; a crash must not leave containers half-mounted or the startup
 sequence half-done.
 
-**Decision.** `launchdeck.exe` with no flags is the supervisor; `--agent` runs
+**Decision.** `LaunchDeck.exe` with no flags is the supervisor; `--agent` runs
 the tray, scheduler, runner and vault; `--settings` runs the egui app on demand.
 Agent and settings talk over a named pipe (DESIGN §1, §3).
 
@@ -395,7 +395,7 @@ is no supported way around that, and Launch Deck will not use a UAC bypass.
 **Decision.** With *Mount without prompts* on (one UAC prompt to set up),
 Launch Deck registers `\LaunchDeck\MountHelper-<hash of exe path>`: current
 user, interactive, Run with highest privileges, no trigger, action
-`launchdeck.exe --mount-helper --data-dir <folder>`. The unelevated agent runs
+`LaunchDeck.exe --mount-helper --data-dir <folder>`. The unelevated agent runs
 it on demand through the Task Scheduler API. The helper verifies the agent on
 the pipe, accepts one structured mount or dismount request, builds VeraCrypt's
 arguments itself, reports the result and exits (DESIGN §5.3). Only used if
@@ -407,7 +407,7 @@ spike 1 shows mounting needs admin rights.
 - A moved or copied folder needs the one-time setup again on that PC.
 - The helper is a privileged entry point: it is reviewed as one
   (`.claude/rules/security.md`), fuzzed on its request parser, and tested to
-  refuse a pipe server that isn't the registered `launchdeck.exe`.
+  refuse a pipe server that isn't the registered `LaunchDeck.exe`.
 - Script macros keep their per-run UAC prompt for "run as admin"; this route
   is for mounts only.
 - Task Scheduler COM calls live in `launchdeck-platform-win`.
@@ -418,6 +418,11 @@ spike 1 shows mounting needs admin rights.
 
 **Status:** Accepted 2026-12-14 (owner asked for CI/CD on both forges); when
 publishing starts is open (ROADMAP Q14) · **Milestone:** M0 (CI), M5 (updater)
+
+**Amended 2026-12-14 (CR-0001):** the executable is `LaunchDeck.exe`, not
+`launchdeck.exe`, at the owner's request. Nothing had been released, so no
+installed copy depended on the old asset name. The Cargo package stays
+`launchdeck`; the zip, manifest and checksum names are unchanged.
 
 **Context.** ADR-018 settled the hosting shape. The owner asked for the
 pipelines before M0, so they must work on a repository with no Cargo workspace
@@ -436,7 +441,7 @@ yet, and must not publish anything before the owner says when releases start.
   `on`.
 - The smoke test checks that `--self-test` changes neither the HKCU `Run`
   value nor the `\LaunchDeck\` scheduled tasks, besides the folder checks.
-- Release assets, by name: `launchdeck.exe`,
+- Release assets, by name: `LaunchDeck.exe`,
   `launchdeck-<version>-windows-x64.zip`, `manifest.json`,
   `manifest.json.minisig`, `SHA256SUMS.txt`, `CHANGELOG-<version>.md`
   (DESIGN §16). Both forges sign with one Launch Deck key (`LD_MINISIGN_KEY`),

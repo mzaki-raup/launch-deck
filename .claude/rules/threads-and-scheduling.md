@@ -87,7 +87,7 @@ There is **no tokio** in this project and no async runtime
 
 ## Processes
 
-- **`launchdeck.exe` with no flags is the supervisor.**
+- **`LaunchDeck.exe` with no flags is the supervisor.**
   - It spawns `--agent` and watches its process handle and heartbeat.
   - It restarts the agent after a crash or hang, with backoff (1 s, 2 s, 5 s,
     10 s, 30 s).

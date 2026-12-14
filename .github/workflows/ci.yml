@@ -86,11 +86,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           cargo build --release --locked -p launchdeck
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
-          Get-Item target/release/launchdeck.exe | Select-Object FullName, Length
+          Get-Item target/release/LaunchDeck.exe | Select-Object FullName, Length
 
       - name: Smoke test the executable
         if: steps.ws.outputs.has_cargo == 'true'
-        run: pwsh -NoProfile -File scripts/smoke-test.ps1 -Exe target/release/launchdeck.exe
+        run: pwsh -NoProfile -File scripts/smoke-test.ps1 -Exe target/release/LaunchDeck.exe
 
   linux:
     # Every crate except launchdeck-platform-win, and the crates that depend

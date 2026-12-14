@@ -46,7 +46,7 @@
 - [ ] Sync test matrix and property tests (DESIGN §18).
 
 ### M3 — Settings app (≈ 3–4 weeks)
-- [ ] `launchdeck.exe --settings` (egui) and the named-pipe IPC.
+- [ ] `LaunchDeck.exe --settings` (egui) and the named-pipe IPC.
 - [ ] Dashboard, Jobs (with templates), Sync (plan preview, versions browser, restore), Vault, Mounts & Shares pages.
 - [ ] Script macro editor with Test run and live output.
 - [ ] History and Logs pages; Startup & Recovery; Notifications.

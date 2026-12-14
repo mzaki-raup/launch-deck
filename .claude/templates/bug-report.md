@@ -20,7 +20,7 @@ crash report under `LaunchDeckData/crash/`.
 ## Steps
 
 1. Started with `cargo run -p launchdeck -- --data-dir ./tmp-data` (or the
-   packaged exe; give `launchdeck.exe --version`).
+   packaged exe; give `LaunchDeck.exe --version`).
 2. …
 3. …
 

@@ -183,7 +183,7 @@ branch `feat/m0-foundation`, one commit per item.
 - [ ] Release exe attaches to the parent console for `--version`, `--help` and `--self-test` output
 - [ ] Test: each flag through the real exe; no test opens a window
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `launchdeck.exe --version` and `--self-test` from a terminal, against the release build
+- [ ] App: `LaunchDeck.exe --version` and `--self-test` from a terminal, against the release build
 - [ ] Docs: DESIGN §3 · README · CHANGELOG · CHECKLIST
 
 ### FEAT-0005 · The tray icon and a single instance
@@ -285,17 +285,17 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. On 2026-12-14 `feat/m0-ci-cd` ran green on both forges and was merged; GitHub CI on `main` was green too, with the Rust steps skipped (no `Cargo.toml`). The App box stays open for the publishing half. Forgejo shows `::notice::`/`::warning::` lines only in step logs, not as annotations, so the guide now names the step to open. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
 
 ### CR-0001 · The executable is named `LaunchDeck.exe`
-- **State:** Pending · **Spec:** docs/DESIGN.md §3, §16, §17 · ADR-021 · **Milestone:** M0
+- **State:** Completed · **Spec:** docs/DESIGN.md §3, §16, §17 · ADR-021 · **Milestone:** M0
 - **Branch:** feat/m0-foundation
 - **Source:** the owner, 2026-12-14
 - **Depends on:** FEAT-0001
-- [ ] `[[bin]] name = "LaunchDeck"` in `apps/launchdeck`; the Cargo package stays `launchdeck`, so `cargo run -p launchdeck` is unchanged
-- [ ] Every script, workflow, release asset, doc and rule that names `launchdeck.exe` names `LaunchDeck.exe` (ADR-021's asset list included); the portable zip, manifest and checksum file names are unchanged
-- [ ] Test: no tracked file outside the changelog's history names `launchdeck.exe`; `scripts/smoke-test.ps1` passes on `target/release/LaunchDeck.exe`
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `cargo build --release -p launchdeck` produces `target/release/LaunchDeck.exe`; `--version` from a terminal
-- [ ] Docs: ADR-021 amendment · DESIGN §3, §16, §17 · README · CI-CD.md · rules · CHANGELOG · CHECKLIST
-- **Notes:** Changes the release-asset contract (ADR-021) before any release exists, which is the only time it is free: once the M5 updater ships, renaming an asset breaks every installed copy. Windows file names ignore case, so `Stop-Process -Name launchdeck` and the single-instance mutex are unaffected; release download URLs do not ignore case.
+- [x] `[[bin]] name = "LaunchDeck"` in `apps/launchdeck`; the Cargo package stays `launchdeck`, so `cargo run -p launchdeck` is unchanged
+- [x] Every script, workflow, release asset, doc and rule that names `launchdeck.exe` names `LaunchDeck.exe` (ADR-021's asset list included); the portable zip, manifest and checksum file names are unchanged
+- [x] Test: no tracked file outside the changelog's history names `launchdeck.exe`; `scripts/smoke-test.ps1` passes on `target/release/LaunchDeck.exe`
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `cargo build --release -p launchdeck` produces `target/release/LaunchDeck.exe`; `--version` from a terminal
+- [x] Docs: ADR-021 amendment · DESIGN §3, §16, §17 · README · CI-CD.md · rules · CHANGELOG · CHECKLIST
+- **Notes:** Changes the release-asset contract (ADR-021) before any release exists, which is the only time it is free: once the M5 updater ships, renaming an asset breaks every installed copy. Windows file names ignore case, so `Stop-Process -Name launchdeck` and the single-instance mutex are unaffected; release download URLs do not ignore case. Verified: the leftover grep excluded only `docs/CHANGELOG.md`, the ledger's own history and ADR-021's amendment note.
 
 ---
 

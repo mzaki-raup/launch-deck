@@ -3,7 +3,7 @@
 Launch Deck is a portable, tray-resident Windows automation utility in Rust:
 secure mounts, sync and macros. From milestone M0 it is a Cargo workspace. Its
 binary crate is `apps/launchdeck` (package `launchdeck`, exe
-`launchdeck.exe`), and each library crate owns one concern
+`LaunchDeck.exe`), and each library crate owns one concern
 ([DESIGN §17](../../docs/DESIGN.md#17-cargo-workspace-layout-proposed)):
 
 | Crate | Owns |

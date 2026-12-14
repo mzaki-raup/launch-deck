@@ -148,7 +148,7 @@ name, so renaming one breaks every installed copy:
 
 | Asset | What |
 |---|---|
-| `launchdeck.exe` | the bare executable |
+| `LaunchDeck.exe` | the bare executable |
 | `launchdeck-<version>-windows-x64.zip` | the portable zip: the exe, `README.txt`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and the notes |
 | `manifest.json` | version, channel, and each asset with its size and SHA-256 |
 | `manifest.json.minisig` | the minisign signature of the manifest |

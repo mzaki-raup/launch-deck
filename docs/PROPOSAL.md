@@ -31,7 +31,7 @@ Launch Deck puts the chain in one small, portable process: **unlock → connect 
 | # | Goal | How we measure it |
 |---|------|-------------------|
 | G1 | **Lightweight** | Idle in the tray with 10 jobs configured: **< 20 MB RAM** (private working set), **< 0.2 % CPU** on a 4-core machine, **no GPU use**. No polling loop when nothing is due. |
-| G2 | **Portable** | One `launchdeck.exe` plus `LaunchDeckData\`. No installer and no fallback data location. The only writes outside the folder are the opt-in autostart entry and, only if mounts need admin rights and the user turns on *Mount without prompts*, one on-demand Task Scheduler task (decided, Q2, ADR-020). |
+| G2 | **Portable** | One `LaunchDeck.exe` plus `LaunchDeckData\`. No installer and no fallback data location. The only writes outside the folder are the opt-in autostart entry and, only if mounts need admin rights and the user turns on *Mount without prompts*, one on-demand Task Scheduler task (decided, Q2, ADR-020). |
 | G3 | **Secrets stay secret** | Container passwords are stored only in the vault, encrypted with a key derived from the master password (Argon2id + XChaCha20-Poly1305). No secret is ever written to a log, a crash report, a config file or an export. Network passwords are never stored by Launch Deck at all; Windows Credential Manager keeps them. |
 | G4 | **Unattended start** | With *Start with Windows* on: unlock, mount and connect finish within **10 s** of logon with no password prompt — the vault unlocks without asking on a PC where it has been opened once (decided, Q1). On a new PC the master password is asked once. A mount that needs admin rights runs without a prompt once *Mount without prompts* has been approved on that PC. |
 | G5 | **Sync you can trust** | No silent data loss: deletions are versioned, not destroyed; a run that would delete more than a set share of the target stops and asks; every run can be previewed as a dry run first. |
@@ -107,7 +107,7 @@ From [Ideas.md](../Ideas.md), plus suggestions.
 - **Portable path tokens** (`{LD_DRIVE}`, `{LD_DATA}`, `{USERPROFILE}`) so jobs keep working when the USB drive gets a different letter.
 - **Panic dismount**: one hotkey dismounts every container and stops every job.
 - **Auto-lock the vault** after a period of inactivity, and on Windows lock.
-- **Command line control**: `launchdeck.exe --run "<job>"` so other tools can trigger jobs.
+- **Command line control**: `LaunchDeck.exe --run "<job>"` so other tools can trigger jobs.
 - **Pause all** (for a presentation or a game), and **pause on battery** for sync.
 - **Bandwidth limit** per sync job for slow links.
 - **Run history export** to CSV.

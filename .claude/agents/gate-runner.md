@@ -13,7 +13,7 @@ not edit a test to make it pass. You report what failed.
 If there is no `Cargo.toml` (before milestone M0), say "no code yet, nothing
 to gate" and stop.
 
-Stop any running `launchdeck.exe` first:
+Stop any running `LaunchDeck.exe` first:
 
 ```powershell
 Stop-Process -Name launchdeck -Force

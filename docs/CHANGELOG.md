@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The executable is named `LaunchDeck.exe`, in the build, the release assets, the scripts and the docs (CR-0001, ADR-021 amended)
 - The Cargo workspace: `apps/launchdeck` and the `launchdeck-core`, `-platform-win` and `-log` crates, with a release exe that is GUI-subsystem and statically linked, and placeholder `--version`/`--self-test` (FEAT-0001)
 - CI/CD for Forgejo and the GitHub mirror: gate workflows on both (plus a Linux clippy and test job on GitHub), release workflows that plan, bump, build, sign, publish, verify and mirror, and the release scripts behind them; publishing stays off until the owner turns it on (ADR-021, `docs/CI-CD.md`, FEAT-0012)
 - Fixed: the CI/CD guide said Forgejo shows notices and warnings on the run; it shows them only in the step's log, and the guide now names the step to open (`docs/CI-CD.md`, FEAT-0012)

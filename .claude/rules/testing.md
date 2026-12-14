@@ -154,7 +154,7 @@ budget is exceeded by more than 20 %.
 
 - If CI runs on this machine, don't run local cargo commands while a CI job is
   running.
-- A running `launchdeck.exe` locks its own file and makes `cargo test`
+- A running `LaunchDeck.exe` locks its own file and makes `cargo test`
   silently test the previous build, so stop it first:
 
 ```powershell

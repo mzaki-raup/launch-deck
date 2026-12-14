@@ -30,9 +30,9 @@ accounts and no cloud.
   approval and deleted when the option is turned off. No other registry key,
   ever — not even a persistent drive mapping (`HKCU\Network`).
 - **Admin rights stay narrow (ADR-020).** Unattended elevated mounts go
-  through `launchdeck.exe --mount-helper`, started by the approved task. The
+  through `LaunchDeck.exe --mount-helper`, started by the approved task. The
   helper:
-  - verifies the pipe server is the registered `launchdeck.exe` running as
+  - verifies the pipe server is the registered `LaunchDeck.exe` running as
     the same user before accepting anything
   - accepts only structured `mount` / `dismount` requests and builds
     VeraCrypt's arguments itself — never a raw command line, never anything

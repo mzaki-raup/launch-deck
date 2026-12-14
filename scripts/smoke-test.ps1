@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Smoke-tests a release build of launchdeck.exe the way CI needs it checked.
+  Smoke-tests a release build of LaunchDeck.exe the way CI needs it checked.
 
 .DESCRIPTION
   1. The exe is GUI-subsystem (PE Subsystem 2), so no console window opens
@@ -20,7 +20,7 @@
      runner machine is not mistaken for a leak.
 
 .EXAMPLE
-  pwsh -File scripts/smoke-test.ps1 -Exe target/release/launchdeck.exe
+  pwsh -File scripts/smoke-test.ps1 -Exe target/release/LaunchDeck.exe
 #>
 param([Parameter(Mandatory = $true)][string]$Exe)
 
@@ -29,7 +29,7 @@ $ErrorActionPreference = "Stop"
 $exePath = (Resolve-Path $Exe).Path
 $bytes = [System.IO.File]::ReadAllBytes($exePath)
 $subsystem = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 0x5C)
-if ($subsystem -ne 2) { throw "launchdeck.exe is subsystem $subsystem; a release build must be 2 (GUI) so no console window opens." }
+if ($subsystem -ne 2) { throw "LaunchDeck.exe is subsystem $subsystem; a release build must be 2 (GUI) so no console window opens." }
 
 function Get-RunValues {
   $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'

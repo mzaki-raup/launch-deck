@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Builds launchdeck.exe and assembles everything a release publishes.
+  Builds LaunchDeck.exe and assembles everything a release publishes.
 
 .DESCRIPTION
   The in-app updater (DESIGN §16, M5) reads exactly these asset names, so they
   are a contract, not a convention (ADR-021, docs/CI-CD.md):
 
-    launchdeck.exe                          bare executable, downloaded in place
+    LaunchDeck.exe                          bare executable, downloaded in place
     launchdeck-<version>-windows-x64.zip    manual update: exe + README.txt + LICENSE + notices + notes
     manifest.json                           version, channel, assets with size and sha256
     manifest.json.minisig                   Ed25519 signature of manifest.json (minisign format)
@@ -72,7 +72,7 @@ if (-not $SkipBuild) {
   Invoke-Checked "cargo build" { cargo build --release --locked -j 4 -p launchdeck --target $Target }
 }
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-$built = Join-Path $targetDir "$Target/release/launchdeck.exe"
+$built = Join-Path $targetDir "$Target/release/LaunchDeck.exe"
 if (-not (Test-Path $built)) { throw "No binary at $built after the build." }
 
 # The updater compares release tags against the exe's CARGO_PKG_VERSION; a
@@ -82,7 +82,7 @@ $versionOut = Join-Path ([System.IO.Path]::GetTempPath()) ("ld-version-" + [guid
 $p = Start-Process -FilePath $built -ArgumentList @('--version') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $versionOut
 $reported = (Get-Content $versionOut -Raw -ErrorAction SilentlyContinue | Out-String).Trim()
 Remove-Item $versionOut -Force -ErrorAction SilentlyContinue
-if ($p.ExitCode -ne 0) { throw "launchdeck.exe --version exited with $($p.ExitCode): $reported" }
+if ($p.ExitCode -ne 0) { throw "LaunchDeck.exe --version exited with $($p.ExitCode): $reported" }
 if ($reported -notmatch [regex]::Escape($Version)) { throw "The binary reports '$reported' but $Version is being released." }
 
 # --- Assemble release/dist -------------------------------------------------------
@@ -90,7 +90,7 @@ $dist = "release/dist"
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-$exeName  = "launchdeck.exe"
+$exeName  = "LaunchDeck.exe"
 $zipName  = "launchdeck-$Version-windows-x64.zip"
 $noteName = "CHANGELOG-$Version.md"
 
@@ -111,7 +111,7 @@ Copy-Item THIRD_PARTY_NOTICES.md $staging
 @"
 Launch Deck $Version ($Channel)
 
-Portable: unzip anywhere writable and run launchdeck.exe. Everything the app
+Portable: unzip anywhere writable and run LaunchDeck.exe. Everything the app
 writes - settings, jobs, the encrypted vault, run history, logs - goes into a
 LaunchDeckData folder created next to the executable. To move or back up the
 app, copy the whole folder.
