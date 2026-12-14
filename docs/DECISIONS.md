@@ -1,6 +1,6 @@
 # Decisions (ADR log)
 
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-14
 
 One record per decision a later reader would otherwise have to guess at: a new
 dependency, an external program or endpoint, a storage format, a thread or
@@ -18,13 +18,13 @@ ADR-017 is **Superseded** by ADR-020 because it misread the answer to Q2.
 ADR-021 is **Accepted** (the owner asked for the pipelines on 2026-12-14),
 except when publishing starts, which is open question 14.
 ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
-ADR-022 (the M0 dependencies and the tray API) is **Proposed**.
+ADR-001, ADR-012 and ADR-022 (the M0 dependencies and the tray API) were accepted by the owner on 2026-12-14.
 
 ---
 
 ## ADR-001 · A Cargo workspace of `launchdeck-*` crates, not a single crate
 
-**Status:** Proposed · code builds on it since FEAT-0001 (2026-12-14), awaiting the owner's approval · **Milestone:** M0
+**Status:** Accepted (owner, 2026-12-14) · Implemented M0 (FEAT-0001) · **Milestone:** M0
 
 **Context.** Windows code must stay isolated, and the job engine, vault, sync
 planner and macro model must be testable without Windows. A single crate makes
@@ -236,7 +236,7 @@ mount jobs that detect "already mounted" so a resume never mounts twice
 
 ## ADR-012 · Logging local, by category, secrets never logged
 
-**Status:** Proposed · code builds on it since FEAT-0003 (2026-12-14), awaiting the owner's approval · **Milestone:** M0, M1
+**Status:** Accepted (owner, 2026-12-14) · Implemented M0 (FEAT-0003) · **Milestone:** M0, M1
 
 **Decision.** `tracing` with one rolling file per category (DESIGN §13), a
 background log thread, `redact = true` by default, mount command lines
@@ -466,7 +466,7 @@ yet, and must not publish anything before the owner says when releases start.
 
 ## ADR-022 · M0's dependencies, and the tray on the raw Windows API
 
-**Status:** Proposed (2026-12-14, FEAT-0001–0005), awaiting the owner's approval · **Milestone:** M0
+**Status:** Accepted (owner, 2026-12-14) · Implemented M0 (FEAT-0001–0005) · **Milestone:** M0
 
 **Context.** The rules ask for an ADR for every new dependency. M0 added the
 first ones, all from DESIGN §2's table, with one departure: DESIGN §2

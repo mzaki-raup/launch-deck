@@ -196,7 +196,7 @@ branch `feat/m0-foundation`, one commit per item.
 - **State:** In-Progress · **Spec:** docs/DESIGN.md §3, §5.5 · **Milestone:** M0
 - **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0004
-- [x] Tray icon and menu (`Shell_NotifyIconW` and a popup menu, proposed in ADR-022 for the owner's approval; the item originally said `tray-icon` + `muda`): Open Settings (placeholder message for now), Pause all (no-op toggle until M1), Exit
+- [x] Tray icon and menu (`Shell_NotifyIconW` and a popup menu, accepted by the owner in ADR-022; the item originally said `tray-icon` + `muda`): Open Settings (placeholder message for now), Pause all (no-op toggle until M1), Exit
 - [x] Named mutex `Local\LaunchDeck`; a second launch hands over to the first instead of starting
 - [ ] A dead run's tray icon is removed on the next start without relying on a GUID tied to the exe's path
 - [ ] Hidden top-level window on the UI thread receives session and power broadcasts (logged in `activity`)
