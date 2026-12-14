@@ -88,8 +88,9 @@ cargo run -p launchdeck -- --data-dir ./tmp-data
 cargo run -p launchdeck -- --self-test
 ```
 
-Always develop against a scratch `--data-dir`, so a real `LaunchDeckData/` is
-never touched.
+That run puts Launch Deck in the tray; right-click its icon and choose **Exit**
+to stop it. Always develop against a scratch `--data-dir`, so a real
+`LaunchDeckData/` is never touched.
 
 A release `LaunchDeck.exe` is a windowed program, so PowerShell doesn't wait for
 it and its output can land after the next prompt. Pipe it to wait:

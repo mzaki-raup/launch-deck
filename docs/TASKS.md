@@ -193,16 +193,18 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** The self-test's checks run data folder → config → logging, because logging takes its redaction and levels from `config.toml`. Config at M0 reads `format` and `[log]` (with `[log.levels]`); a missing file means the defaults, and other sections are left for their milestones. Until the supervisor (M1), a plain run is the agent; until FEAT-0005 the agent starts, logs and exits. A usage or startup error with no console to print to is shown in a message box; `--self-test` never opens one. App check: in a real PowerShell tab, the release exe printed `--version`, every self-test line and the named unknown option. PowerShell doesn't wait for a GUI-subsystem exe, so lines from back-to-back runs interleave with the prompt; `| Out-Host` makes it wait (README, GOTCHAS).
 
 ### FEAT-0005 · The tray icon and a single instance
-- **State:** Pending · **Spec:** docs/DESIGN.md §3, §5.5 · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §3, §5.5 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0004
-- [ ] `tray-icon` + `muda`: Open Settings (placeholder message for now), Pause all (no-op toggle until M1), Exit
-- [ ] Named mutex `Local\LaunchDeck`; a second launch hands over to the first instead of starting
-- [ ] A dead run's tray icon is removed on the next start without relying on a GUID tied to the exe's path
+- [x] Tray icon and menu (`Shell_NotifyIconW` and a popup menu; DESIGN §2 changed from `tray-icon` + `muda`): Open Settings (placeholder message for now), Pause all (no-op toggle until M1), Exit
+- [x] Named mutex `Local\LaunchDeck`; a second launch hands over to the first instead of starting
+- [x] A dead run's tray icon is removed on the next start without relying on a GUID tied to the exe's path
 - [ ] Hidden top-level window on the UI thread receives session and power broadcasts (logged in `activity`)
-- [ ] Test: the single-instance guard (tests that claim it take turns)
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: the menu works; a second launch doesn't add a second icon; after killing the process the old icon is gone on the next start; release build idles under 15 MB private working set and ~0 % CPU in Task Manager
-- [ ] Docs: DESIGN §5.5 · README · CHANGELOG · CHECKLIST
+- [x] Test: the single-instance guard (tests that claim it take turns)
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: the menu works; a second launch doesn't add a second icon; after killing the process the old icon is gone on the next start; release build idles under 15 MB private working set and ~0 % CPU in Task Manager
+- [x] Docs: DESIGN §5.5 · README · CHANGELOG · CHECKLIST
+- **Notes:** Open box: session broadcasts were seen (Win+L logged "session locked" and "session unlocked"), but sleep and resume were not exercised, since that means putting the owner's PC to sleep. App check, release build on a scratch `--data-dir`: the owner checked the tooltip, the menu, Pause All (tick and "(paused)" tooltip), Open Settings and Exit by hand, and the log recorded each; a second launch exited 0 with one process left and the first logging the handover; idle for 60 s: 2.20 MB private, 11.83 MB working set, 0.0 ms CPU, 3 threads (measured with `Get-Process`, not by eye in Task Manager). Dead icon: after `Stop-Process -Force`, Explorer on this PC (build 26300) had already dropped the icon within 0.7 s (`NIM_MODIFY` from another process failed on it, while the same call succeeds on a live icon), so the next start found nothing to remove; the clean-up still runs, and the old icon was gone. The single-instance test uses its own mutex name, so it never collides with a running app. Tests never run the agent, which owns a window.
 
 ### FEAT-0006 · Spike: VeraCrypt mount and dismount from a non-elevated process
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0

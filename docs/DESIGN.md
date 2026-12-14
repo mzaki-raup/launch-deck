@@ -54,7 +54,7 @@
 | Concern | Recommendation | Alternatives considered | Why |
 |---|---|---|---|
 | Win32 / WinRT | `windows` crate | `winapi` (unmaintained) | Credential Manager, `WNetAddConnection2W`, low-level hooks, `SendInput`, `SetThreadExecutionState`, Job Objects, DPAPI. |
-| Tray icon and menus | `tray-icon` + `muda` | raw `Shell_NotifyIconW` | Maintained and small; same as the sibling projects. |
+| Tray icon and menus | `Shell_NotifyIconW` and a popup menu, through the `windows` crate | `tray-icon` + `muda` | M0 needs the icon's own window (to clean up a dead run's icon without a GUID tied to the exe's path), a hidden top-level window for session and power broadcasts, and balloons (`NIF_INFO`); the raw API gives all three with no extra crate. |
 | Settings UI | `egui` / `eframe` (`default-features = false`) in a separate process | Slint, WinUI | Fast to build; its cost only exists while settings are open. |
 | Config | `serde` + `toml` | JSON | Readable, comments allowed. |
 | Vault crypto | `argon2` (Argon2id), `chacha20poly1305` (XChaCha20-Poly1305), `rand_core`/`getrandom`, `zeroize`, `secrecy` | `age`, `ring`, `sodiumoxide` | Pure-Rust RustCrypto crates, audited primitives, no C toolchain. |
@@ -217,6 +217,7 @@ All of it lives in `launchdeck-platform-win` (§17).
 - Tray icon with state: idle, running, error since last look, vault locked, safe mode.
 - **Notifications** use the tray icon's balloon (`NIF_INFO`), which Windows 10/11 shows as a toast without registering an AppUserModelID — registering one would be a registry write outside the data folder. Clicking it opens the relevant page of Settings.
 - Session events (`WTSRegisterSessionNotification`, `WM_POWERBROADCAST`) on a hidden top-level window on the UI thread — not a message-only window, which never receives broadcasts.
+- That window (class `LaunchDeckAgentWindow`, `WS_POPUP`, never shown) owns the icon as id 1. Its handle is written to `state\tray-window.txt` and deleted on a clean exit; the next start removes the icon of a handle that is no longer a window. A second launch finds the window by its class and posts it a hand-over message, which opens Settings. The icon is re-added when Explorer restarts (`TaskbarCreated`). Menu: **Open Settings**, **Pause All** (ticked while paused; the tooltip adds "(paused)"), **Exit**; a double-click opens Settings. M0 uses the stock application icon; the state icons arrive with M3.
 
 ### 5.6 Prototype spikes (M0), all **⚗ SPIKE**
 

@@ -6,9 +6,15 @@
 #[cfg(windows)]
 mod console;
 #[cfg(windows)]
+mod instance;
+#[cfg(windows)]
 mod os_version;
+#[cfg(windows)]
+pub mod tray;
 
 #[cfg(windows)]
 pub use console::{attach_parent_console, show_error};
+#[cfg(windows)]
+pub use instance::{INSTANCE_MUTEX, InstanceGuard, claim_single_instance};
 #[cfg(windows)]
 pub use os_version::windows_build;

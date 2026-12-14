@@ -13,6 +13,7 @@ use launchdeck_core::config::{self, Config, LogLevel};
 use launchdeck_core::data_dir::{self, DataDir};
 use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
+use launchdeck_platform_win::tray::{self, TrayOptions, UiEvent};
 use tracing_subscriber::filter::LevelFilter;
 
 use cli::Mode;
@@ -60,17 +61,35 @@ struct Started {
     log: LogHandle,
 }
 
-/// The agent. M0: it starts, logs, and (FEAT-0005) sits in the tray.
+/// The agent. M0: it sits in the tray until Exit (DESIGN §3, §5.5).
 fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
+    let report = |text: &str| {
+        if launchdeck_platform_win::attach_parent_console() {
+            eprintln!("{text}");
+        } else {
+            launchdeck_platform_win::show_error(TITLE, text);
+        }
+    };
+    // One instance per session: a second launch hands over and exits.
+    let _instance = match launchdeck_platform_win::claim_single_instance(
+        launchdeck_platform_win::INSTANCE_MUTEX,
+    ) {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            launchdeck_platform_win::tray::hand_over_to_running_instance();
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            report(&format!(
+                "Launch Deck couldn't check for a running copy: {e}"
+            ));
+            return ExitCode::FAILURE;
+        }
+    };
     let started = match start(data_dir_arg) {
         Ok(s) => s,
         Err(e) => {
-            let text = format!("{e:#}");
-            if launchdeck_platform_win::attach_parent_console() {
-                eprintln!("{text}");
-            } else {
-                launchdeck_platform_win::show_error(TITLE, &text);
-            }
+            report(&format!("{e:#}"));
             return ExitCode::FAILURE;
         }
     };
@@ -79,9 +98,39 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         started.dd.root().display()
     );
+    let options = TrayOptions {
+        tooltip: TITLE.to_string(),
+        state_file: started.dd.join("state").join("tray-window.txt"),
+    };
+    let result = tray::run(options, |event| match event {
+        UiEvent::PauseChanged(paused) => tracing::info!("pause all: {paused}"),
+        other => tracing::info!("{}", ui_event_text(other)),
+    });
+    if let Err(e) = &result {
+        tracing::error!("the tray icon failed: {e}");
+    }
     tracing::info!("agent stopped");
     started.log.flush(Duration::from_secs(5));
-    ExitCode::SUCCESS
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn ui_event_text(event: UiEvent) -> &'static str {
+    match event {
+        UiEvent::IconShown => "tray icon shown",
+        UiEvent::StaleIconRemoved => "removed a previous run's tray icon",
+        UiEvent::OpenSettings => "open settings (placeholder until M3)",
+        UiEvent::PauseChanged(_) => "pause all changed",
+        UiEvent::SecondLaunch => "a second launch handed over",
+        UiEvent::SessionLocked => "session locked",
+        UiEvent::SessionUnlocked => "session unlocked",
+        UiEvent::Suspending => "suspending",
+        UiEvent::Resumed => "resumed",
+        UiEvent::Exit => "exit chosen",
+    }
 }
 
 fn start(data_dir_arg: Option<PathBuf>) -> anyhow::Result<Started> {
