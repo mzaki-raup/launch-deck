@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Spike 1 (FEAT-0006) recorded in ADR-023: portable VeraCrypt needs admin for every mount and its unelevated exit code is always 0; the owner chose installed VeraCrypt over the helper task (ADR-020), pending a no-prompt check
 - The Launch Deck icon on `LaunchDeck.exe`, in the tray and atop the README, with every size built from one source by `scripts/make-icons.py` (FEAT-0014)
 - Fixed: log and crash-report redaction now matches folders regardless of letter case, as Windows does (FEAT-0003)
 - ADR-022 proposes M0's dependencies and the tray on the raw Windows API; ADR-001 and ADR-012 are back to Proposed until the owner approves them

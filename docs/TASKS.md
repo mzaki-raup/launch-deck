@@ -207,18 +207,23 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** Open boxes: (1) the dead-icon removal is written but never ran for real: on this PC (build 26300) Explorer had already dropped a killed run's icon within 0.7 s, so there was nothing to remove; it needs a Windows build where ghost icons persist (Windows 10). (2) Session broadcasts were seen (Win+L logged "session locked" and "session unlocked"), but sleep and resume were not exercised, since that means putting the owner's PC to sleep. App check, release build on a scratch `--data-dir`: the owner checked the tooltip, the menu, Pause All (tick and "(paused)" tooltip), Open Settings and Exit by hand, and the log recorded each; a second launch exited 0 with one process left and the first logging the handover; idle for 60 s: 2.20 MB private, 11.83 MB working set, 0.0 ms CPU, 3 threads (measured with `Get-Process`, not by eye in Task Manager). Dead icon: after `Stop-Process -Force`, Explorer on this PC (build 26300) had already dropped the icon within 0.7 s (`NIM_MODIFY` from another process failed on it, while the same call succeeds on a live icon), so the next start found nothing to remove; the clean-up still runs, and the old icon was gone. The single-instance test uses its own mutex name, so it never collides with a running app. Tests never run the agent, which owns a window.
 
 ### FEAT-0006 · Spike: VeraCrypt mount and dismount from a non-elevated process
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
-- [ ] Create a small test container with VeraCrypt (test password only, never a real one)
-- [ ] Mount it with `VeraCrypt.exe /q /s /v ... /l ... /p ...` from a medium-integrity process; dismount with `/d`
-- [ ] Record exit codes for success, wrong password, letter taken, already mounted
+- [x] Create a small test container with VeraCrypt (test password only, never a real one)
+- [x] Mount it with `VeraCrypt.exe /q /s /v ... /l ... /p ...` from a medium-integrity process; dismount with `/d`
+- [x] Record exit codes for success, wrong password, letter taken, already mounted
 - [ ] If mounting needs admin rights: register an on-demand task with **Run with highest privileges** (one UAC prompt), start it from the unelevated process through the Task Scheduler API with no prompt, and mount from it; confirm the drive letter is visible in the user's unelevated Explorer; record what happens when the exe path no longer matches the task (ADR-020)
 - [ ] Check whether VeraCrypt 1.26 mounts a TrueCrypt-format volume, and find the last VeraCrypt version with TrueCrypt mode (`/tc`) and how to read its version from the exe (ADR-008 amendment)
 - [ ] Test: the behaviour table, recorded in the ADR
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: each case done by hand
 - [ ] Docs: ADR in DECISIONS (amends ADR-008, ADR-020) · DESIGN §5.3 · CHANGELOG · CHECKLIST
-- **Notes:** Needs VeraCrypt installed on this machine; if it isn't, the item stays Blocked with that reason.
+- **Notes:** spike-1 run of 2026-12-14, recorded in ADR-023 (Proposed):
+  - With the owner's portable 1.24-Update7, every mount and dismount from an unelevated process prompted UAC (the owner approved each), and the exit code was 0 whatever happened.
+  - Elevated, through a highest-privileges task: wrong password, taken letter and missing file gave exit 1, and "already mounted" gave 0.
+  - The task box stays open: the owner saw "some" prompts while the task runs went by and couldn't place them, and the drive was checked from the unelevated shell, not Explorer. The task then turned out to be a silent elevation route, so the owner dropped it for **installed** VeraCrypt (1.26.31), and it was removed.
+  - Still to do: install 1.26.31 (download approved separately) and repeat the table unelevated, expecting no prompt. TrueCrypt box: 1.26 has no TrueCrypt mode, and no TrueCrypt test volume or 1.25.9 is here, so the cut-off is not checked on this PC.
 
 ### FEAT-0007 · Spike: how exposed is VeraCrypt's `/p` password
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.6 (spike 2), §14 · **Milestone:** M0

@@ -378,6 +378,8 @@ where it isn't.
 
 **Status:** Accepted 2026-12-13 (owner, Q2: admin rights without user intervention) · **Milestone:** M1 (spike 1 in M0) · **Supersedes:** ADR-017
 
+**Amended 2026-12-14 (spike 1):** the spike found this task to be a silent elevation route (the helper exe sits in a folder any program running as the user can overwrite). The owner chose installed VeraCrypt instead; ADR-023 proposes superseding this record once installed VeraCrypt is shown to mount with no prompt.
+
 **Context.** If VeraCrypt needs admin rights to mount, the agent (started
 unelevated from the HKCU `Run` value) can't mount at logon without a UAC
 prompt. The owner wants elevated mounts to run with no user intervention.
@@ -494,3 +496,85 @@ not `tray-icon` + `muda`.
 making. The tray code is ~350 lines of `unsafe` Win32 in
 `launchdeck-platform-win`, each block with a `// SAFETY:` comment. `cargo deny
 check` passes on the set.
+
+---
+
+<!-- spike1-recorded -->
+## ADR-023 · Spike 1: mounting needs admin with portable VeraCrypt; use installed VeraCrypt instead of the helper task
+
+**Status:** Proposed (2026-12-14, FEAT-0006). The owner chose installed VeraCrypt over ADR-020's helper task; awaiting the check that installed VeraCrypt 1.26.31 mounts with no prompt · **Milestone:** M0 (spike 1), M1 · **Amends:** ADR-008, ADR-020
+
+**Context.** Spike 1 asks whether the agent, started unelevated, can mount a
+VeraCrypt file container, and what VeraCrypt reports for each outcome.
+
+**What was tried.** Measured on 2026-12-14 on Windows 11 build 26300 with the
+owner's portable VeraCrypt 1.24-Update7 (copied into a scratch folder). Both
+exes declare `asInvoker`. The containers were two new 10 MB AES/SHA-512 FAT
+files with a `test-password-…` fixture, and the letters were only T: and U:.
+No volume was mounted and the driver wasn't loaded (service `veracrypt` not
+installed) before the first run. Every call used `/q /s`.
+
+| Case | Unelevated `VeraCrypt-x64.exe` | Elevated (from the helper task) |
+|---|---|---|
+| Driver state before | Not loaded: a UAC prompt; loaded: **still a UAC prompt on every call** | No prompt; loads the driver itself |
+| Mount, success | exit 0 after ~4.5 s, **before** the volume appeared (it appeared seconds later, from the elevated copy) | exit 0 in 4.6 s, letter present |
+| Wrong password | exit 0, nothing mounted, no message | exit 1 in 9 s (the key derivation runs) |
+| Letter taken | exit 0, nothing mounted | exit 1 in 0.1 s |
+| Already mounted (same file, another letter) | exit 0, nothing new | **exit 0** in 0.1 s; the volume stays at its first letter, the new one is absent |
+| Missing container file | not tried | exit 1 in 0.1 s |
+| Dismount `/d <letter>` | not tried | exit 0 in 0.2 s |
+| Creating a container (`VeraCrypt Format /create … /silent`) | a UAC prompt per container, exit 0 | not tried |
+
+- After the last volume was dismounted and VeraCrypt had exited, portable
+  VeraCrypt unloaded its driver and removed the service again.
+- A drive mounted by the elevated copy was visible to the unelevated shell
+  (`Test-Path T:\`); Explorer itself wasn't looked at.
+- **The helper task.** A highest-privileges task (one UAC prompt to register)
+  started from the unelevated shell in ~0.3 s with `Start-ScheduledTask`, and
+  ran elevated each time (round trip 2.5 s; 6.9 s for a cold mount).
+  - The owner saw "some" UAC prompts while those nine runs went by but
+    couldn't tell which run they belonged to. One may have been the
+    re-shown registration prompt, so "no prompt after setup" is **not
+    measured cleanly**.
+  - The task was removed afterwards.
+
+**Findings.**
+1. **Portable VeraCrypt needs admin for every mount and dismount**, even with
+   its driver loaded.
+2. **An unelevated call's exit code means nothing**: it is 0 for success and
+   for every failure. Only an elevated (or installed, non-prompting) call
+   reports failure, with exit 1 and no reason; the case comes from timing and
+   state. So **Launch Deck decides the outcome itself**:
+   - is the letter present afterwards?
+   - is this container already mounted, and at which letter? (VeraCrypt
+     answers "already mounted" with 0)
+   - was the letter free beforehand?
+   - a wrong password is the only remaining failure, slow because of the KDF.
+3. **The helper task is a silent elevation route** (security finding, raised
+   with the owner on 2026-12-14). It runs an exe from the portable folder,
+   which any program running as the user can overwrite, so malware could
+   replace `LaunchDeck.exe` and get admin with no prompt the next time the
+   task runs. ADR-020's checks of the pipe client don't help when the helper
+   itself is the replaced file.
+
+**Decision (owner, 2026-12-14).** Drop the helper task. Mounts use
+**installed** VeraCrypt, the current release (1.26.31 when written), whose
+installer sets the driver up as a service once (one UAC prompt, at install).
+Portable VeraCrypt still works, but prompts on every mount, as above.
+
+Still to be measured (FEAT-0006): that installed 1.26.31 mounts and dismounts
+with **no** prompt from an unelevated process, and its exit codes for the
+cases above. Until then this record stays Proposed and ADR-020 stays as
+written.
+
+**Consequences, once confirmed.**
+- ADR-020 is superseded, and no Task Scheduler task is written. The only write
+  outside the data folder is the HKCU `Run` value again (ADR-004 as amended
+  by ADR-020 loses its second item).
+- **TrueCrypt (ADR-008, Q3).** VeraCrypt 1.26 removed TrueCrypt mode, so `/tc`
+  volumes don't mount with the installed version the owner chose. The old
+  TrueCrypt volumes need converting to VeraCrypt format (with 1.25.9 or
+  earlier, which can open them) before they can be used; a job whose volume
+  is TrueCrypt-format reports that instead of a generic failure. Not checked
+  on this PC: no TrueCrypt test volume, and no 1.25.9 here.
+- DESIGN §5.3's mount steps add the outcome checks in finding 2.
