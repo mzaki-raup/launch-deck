@@ -46,6 +46,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Python on Windows writes CRLF.** `open(p, 'w')` turns `\n` into `\r\n`, so a patched LF file comes back with every line changed. Open with `newline=''`; fix a damaged file with `sed -i 's/\r$//'`.
 - **Unicode escapes in Python.** `\u{b7}` in a Python string is an error. Put the character itself in the text, or use the editing tool.
 - **Windows paths in Python and TOML.** Use raw strings in Python (`r"C:\Users\..."`) and single-quoted literal strings in TOML (`path = 'C:\Users\...'`). A double-quoted TOML string processes `\U`, and an invalid escape fails the whole file with only a "TOML parse error". `jobs.toml` is full of user paths, so this will happen to users too — the loader's error must name the file and line.
+- **A patch script and the commit after it must be chained with `&&`.** On separate lines of one shell call, a patch that failed its own assertion and wrote nothing was followed by `git add -A && git commit`, which committed the change without its ledger and changelog updates (CR-0001). Chain them, or run them as separate calls and read the first one's result.
 - **`grep -c` the markers after any re-run.** Make each patch step idempotent and test for a marker that exists only after that step; re-running a half-applied patch has duplicated whole functions.
 
 ## Windows Environment and Build
