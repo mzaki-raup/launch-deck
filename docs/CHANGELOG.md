@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Logging by category (activity, error, scheduler, supervisor, perf) on a background thread, with size-based rotation, dropped-line notes, redaction of the data, exe and profile folders and of fields marked secret, and a crash report on panic that keeps the newest 20 (FEAT-0003)
 - The data folder: `LaunchDeckData` beside the exe or `--data-dir`, proven writable with a unique probe file, refused with a message naming the folder (and no fallback) when it isn't, and `logs`, `crash`, `state` made inside it (FEAT-0002)
 - The executable is named `LaunchDeck.exe`, in the build, the release assets, the scripts and the docs (CR-0001, ADR-021 amended)
 - The Cargo workspace: `apps/launchdeck` and the `launchdeck-core`, `-platform-win` and `-log` crates, with a release exe that is GUI-subsystem and statically linked, and placeholder `--version`/`--self-test` (FEAT-0001)

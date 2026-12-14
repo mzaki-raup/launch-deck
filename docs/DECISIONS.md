@@ -235,7 +235,7 @@ mount jobs that detect "already mounted" so a resume never mounts twice
 
 ## ADR-012 · Logging local, by category, secrets never logged
 
-**Status:** Proposed · **Milestone:** M0, M1
+**Status:** Accepted (2026-12-14, FEAT-0003) · **Milestone:** M0, M1
 
 **Decision.** `tracing` with one rolling file per category (DESIGN §13), a
 background log thread, `redact = true` by default, mount command lines

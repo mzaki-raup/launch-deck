@@ -166,16 +166,18 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** `launchdeck_core::data_dir`. App check: `--self-test --data-dir ./tmp-data` made `crash`, `logs`, `state`; a scratch folder with write denied by `icacls /deny` gave the message and exit 1, both for a new subfolder and for the denied folder itself, and was still empty afterwards (a plain `rmdir` succeeded). For now the message goes to the console; the message box for a run with no console arrives with FEAT-0004/0005 (DESIGN §10.1). Nothing new bit, so no GOTCHAS entry.
 
 ### FEAT-0003 · Logging by category, and a crash report on panic, with redaction
-- **State:** Pending · **Spec:** docs/DESIGN.md §13.1, §13.4, §12.3 · **Milestone:** M0
+- **State:** Completed · **Spec:** docs/DESIGN.md §13.1, §13.4, §12.3 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0002
-- [ ] `launchdeck-log`: `tracing` with one rolling file per category (start with activity, error, scheduler, supervisor, perf), levels from `config.toml` or defaults
-- [ ] Background log thread through a bounded channel; dropped-lines note when it can't keep up
-- [ ] Panic hook writes `crash/<date>-<time>.txt`: version, Windows build, message, backtrace, last 200 log lines, with `<data>`, `<app>` and `<home>` redacted
-- [ ] A redaction layer for values marked secret (used by mount command lines from M1)
-- [ ] Test: category routing, rotation, redaction of the data folder, exe folder and profile; a secret-marked value never reaches a file; a flush that waits for the line rather than relying on dropping the guard
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: run, see the category files appear; force a panic in a debug-only path and read the crash report
-- [ ] Docs: DESIGN §13 · CHANGELOG · CHECKLIST
+- [x] `launchdeck-log`: `tracing` with one rolling file per category (start with activity, error, scheduler, supervisor, perf), levels from `config.toml` or defaults
+- [x] Background log thread through a bounded channel; dropped-lines note when it can't keep up
+- [x] Panic hook writes `crash/<date>-<time>.txt`: version, Windows build, message, backtrace, last 200 log lines, with `<data>`, `<app>` and `<home>` redacted
+- [x] A redaction layer for values marked secret (used by mount command lines from M1)
+- [x] Test: category routing, rotation, redaction of the data folder, exe folder and profile; a secret-marked value never reaches a file; a flush that waits for the line rather than relying on dropping the guard
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: run, see the category files appear; force a panic in a debug-only path and read the crash report
+- [x] Docs: DESIGN §13 · CHANGELOG · CHECKLIST
+- **Notes:** A category's file is made on its first line, so a self-test run shows only `activity.log`; the routing to the other four is covered by the tests. Levels come from `LogConfig` with DESIGN §13.1's defaults; reading them from `config.toml` arrives with the config loader (FEAT-0004). Values marked secret are fields named `secret` or `secret_*`, written as `***`. Rotation is by size, written in the crate, because `tracing-appender` rotates only by time (DESIGN §2 updated). Times are UTC with a `Z`, so no date crate is needed. App check: `--self-test --data-dir ./tmp-data` wrote `logs\activity.log` and verified its own line after a waiting flush; the debug-only `--debug-panic` wrote `crash\<stamp>.txt` with version, `Windows 10.0 build 26300`, the backtrace and the last line, with the exe path as `<app>`; neither the user name nor the repository path appeared in any log or report.
 
 ### FEAT-0004 · The command line, including `--self-test`
 - **State:** Pending · **Spec:** docs/DESIGN.md §3 (command line) · **Milestone:** M0

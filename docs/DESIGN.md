@@ -63,7 +63,7 @@
 | File watching | `notify` (ReadDirectoryChangesW backend) with debouncing | raw `ReadDirectoryChangesW` | Handles buffer overflow and renames; **⚗ SPIKE** for SMB shares (§5.6). |
 | Globs and filters | `globset` | `glob` | Compiled include/exclude sets. |
 | Schedules | own schedule types plus `croner` for cron expressions | `cron`, `job_scheduler` | Simple types cover most needs; cron for the rest. No async. |
-| Logging | `tracing` + `tracing-subscriber` + `tracing-appender` | `log` + `flexi_logger` | Category files, per-job spans. |
+| Logging | `tracing` + `tracing-subscriber`, with size-based rotation in `launchdeck-log` | `log` + `flexi_logger`; `tracing-appender` (rotates by time only) | Category files, per-job spans. |
 | Concurrency | `std::thread` + `crossbeam-channel` | `tokio` | No async runtime in the agent; `deny.toml` bans tokio (ADR-003). |
 | Update verification | `minisign-verify`, `sha2` | — | Verify-only, small. |
 | Errors | `thiserror` in libraries, `anyhow` only in `apps/launchdeck` | — | Typed errors where callers match on them. |
@@ -578,7 +578,7 @@ As in the owner's sibling projects:
 
 - **Resume.** A restarted agent reads `startup-journal.toml`: jobs `done` are skipped; jobs `running` or `pending` run again (mount jobs are idempotent by §7, so a mount that actually completed is detected rather than repeated). Sync runs interrupted mid-pass are re-planned from the state DB; leftover `.ldtmp` files are removed.
 - **Safe mode.** `max_restarts` crashes within `crash_window` (3 in 2 min) → the agent restarts with `--safe-mode`: only manual triggers, real-time watchers off, input macros off. A notice names the job running in the crashing span (from the crash report's `tracing` span) with **Disable that job** / **Try again**.
-- **Crash reports** (`crash\<date>-<time>.txt`): version, Windows build, panic message and backtrace or "hang"/exit code, the job and run in progress, the last 200 log lines — with the data folder, exe folder and user profile replaced by `<data>`, `<app>`, `<home>`, and **no secret ever** (§14). Newest 20 kept.
+- **Crash reports** (`crash\<date>-<time>Z.txt`, UTC): version, Windows build, panic message and backtrace or "hang"/exit code, the job and run in progress, the last 200 log lines — with the data folder, exe folder and user profile replaced by `<data>`, `<app>`, `<home>`, and **no secret ever** (§14). Newest 20 kept.
 
 ---
 
@@ -600,6 +600,8 @@ As in the owner's sibling projects:
 | **perf** | `perf.log` | Every 15 min: agent RAM, CPU %, handles, threads | info |
 
 Format, rotation and the background log thread follow the sibling projects: one plain-text line per event with `[job=<name> run=<id>]` from `tracing` spans, 2 MB × 5 files per category, 14 days, lines dropped with a note rather than blocking.
+
+An event's category is its `tracing` target (`info!(target: "scheduler", …)`); any other target goes to **activity**. Every warning and error is also written to `error.log`. A category's file is made on its first line. Timestamps are UTC, written with a trailing `Z` (`2026-12-14T09:05:07.123Z`), by the one formatter in `launchdeck-log`. M0 has activity, error, scheduler, supervisor and perf; the others join with the milestone that writes to them.
 
 ### 13.2 Run history
 

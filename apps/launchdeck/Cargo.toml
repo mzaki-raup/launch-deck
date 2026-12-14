@@ -15,7 +15,11 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+anyhow = "1"
 launchdeck-core = { path = "../../crates/launchdeck-core" }
+launchdeck-log = { path = "../../crates/launchdeck-log" }
+launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 toml = "0.9"
