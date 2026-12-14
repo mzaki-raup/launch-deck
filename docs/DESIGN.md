@@ -427,6 +427,7 @@ Global hotkeys for: run a job, start/stop a keep-awake, stop all input macros, p
 2. Otherwise `LaunchDeckData\` beside the exe.
 3. Prove it writable with a uniquely named probe file (`.ld-write-probe-<pid>-<counter>`), deleted on success.
 4. Not writable → a message box naming the folder and why (for example "under Program Files"), exit non-zero, nothing created. **No fallback location** — portability never breaks silently.
+5. Once it is proven writable, `logs\`, `crash\` and `state\` are made. The other folders of §10.2 are made by the milestone that first writes to them.
 
 ### 10.2 Layout
 

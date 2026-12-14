@@ -152,16 +152,18 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** App box open: `cargo build --release -p launchdeck` and `scripts/smoke-test.ps1` passed, and the exe imports no `vcruntime140`/`msvcp140`/`api-ms-win-crt-*` DLL, but no machine without the VC++ redistributable was available to run it on (the owner's second PC may be one). Hosting is decided (ADR-018). The CI workflows exist (FEAT-0012) and start running the Rust gate as soon as this item's `Cargo.toml` lands. **CI goes red the moment `Cargo.toml` lands unless the release exe already passes `scripts/smoke-test.ps1`**: GUI subsystem, `--version` and `--self-test` exiting 0. So the first workspace commit carries stub `--version`/`--self-test` that exit 0, or FEAT-0001 and FEAT-0004 merge together from the one M0 branch. Never weaken the smoke test to get green. Release packaging also needs `THIRD_PARTY_NOTICES.md` (`pwsh -File scripts/make-notices.ps1`).
 
 ### FEAT-0002 · The portable data folder is found, proven writable, or refused
-- **State:** Pending · **Spec:** docs/DESIGN.md §10.1 · **Milestone:** M0
+- **State:** Completed · **Spec:** docs/DESIGN.md §10.1 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
-- [ ] Resolve `LaunchDeckData/` beside the exe, or `--data-dir <path>`
-- [ ] Prove writability with a uniquely named probe file (`.ld-write-probe-<pid>-<counter>`), deleted on success
-- [ ] Not writable → a clear message naming the folder, exit non-zero, nothing created; no fallback location
-- [ ] Strip the `\\?\` prefix from stored and shown paths (keep it past 260 characters), on both sides of every `starts_with`
-- [ ] Test: resolution, the refusal, eight threads resolving the same folder at once, and the existing-path case of containment
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: run with `--data-dir ./tmp-data` and see the subtree created; run against a folder denied by ACL and see the message and no folder contents
-- [ ] Docs: DESIGN §10.1 · CHANGELOG · CHECKLIST · GOTCHAS if anything bites
+- [x] Resolve `LaunchDeckData/` beside the exe, or `--data-dir <path>`
+- [x] Prove writability with a uniquely named probe file (`.ld-write-probe-<pid>-<counter>`), deleted on success
+- [x] Not writable → a clear message naming the folder, exit non-zero, nothing created; no fallback location
+- [x] Strip the `\\?\` prefix from stored and shown paths (keep it past 260 characters), on both sides of every `starts_with`
+- [x] Test: resolution, the refusal, eight threads resolving the same folder at once, and the existing-path case of containment
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: run with `--data-dir ./tmp-data` and see the subtree created; run against a folder denied by ACL and see the message and no folder contents
+- [x] Docs: DESIGN §10.1 · CHANGELOG · CHECKLIST · GOTCHAS if anything bites
+- **Notes:** `launchdeck_core::data_dir`. App check: `--self-test --data-dir ./tmp-data` made `crash`, `logs`, `state`; a scratch folder with write denied by `icacls /deny` gave the message and exit 1, both for a new subfolder and for the denied folder itself, and was still empty afterwards (a plain `rmdir` succeeded). For now the message goes to the console; the message box for a run with no console arrives with FEAT-0004/0005 (DESIGN §10.1). Nothing new bit, so no GOTCHAS entry.
 
 ### FEAT-0003 · Logging by category, and a crash report on panic, with redaction
 - **State:** Pending · **Spec:** docs/DESIGN.md §13.1, §13.4, §12.3 · **Milestone:** M0

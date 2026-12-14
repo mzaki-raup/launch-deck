@@ -14,5 +14,8 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[dependencies]
+launchdeck-core = { path = "../../crates/launchdeck-core" }
+
 [dev-dependencies]
 toml = "0.9"
