@@ -1,4 +1,5 @@
 //! Jobs, triggers, schedules, the retry policy, the dependency graph, the
 //! config model and run history (DESIGN §4, §10). No Windows dependencies.
 
+pub mod config;
 pub mod data_dir;

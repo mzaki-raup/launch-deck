@@ -2,111 +2,187 @@
 // the tray icon; a debug build keeps its console (FEAT-0001).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cli;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use anyhow::{Context as _, bail};
+use launchdeck_core::config::{self, Config, LogLevel};
 use launchdeck_core::data_dir::{self, DataDir};
 use launchdeck_log::crash::{self, CrashContext};
-use launchdeck_log::{LogConfig, LogHandle, Redactor};
+use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
+use tracing_subscriber::filter::LevelFilter;
+
+use cli::Mode;
+
+const TITLE: &str = "Launch Deck";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let data_dir_arg = args
-        .iter()
-        .position(|a| a == "--data-dir")
-        .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from);
-    match args.first().map(String::as_str) {
-        Some("--version") => {
+    let parsed = cli::parse(std::env::args().skip(1));
+    let cli = match parsed {
+        Ok(cli) => cli,
+        Err(e) => {
+            let text = format!("{e}\n\n{}", cli::USAGE);
+            if launchdeck_platform_win::attach_parent_console() {
+                eprintln!("{text}");
+            } else {
+                launchdeck_platform_win::show_error(TITLE, &text);
+            }
+            return ExitCode::from(2);
+        }
+    };
+    match cli.mode {
+        Mode::Version => {
+            launchdeck_platform_win::attach_parent_console();
             println!("launchdeck {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        // M0 scaffolding: FEAT-0004 replaces this with the full command line
-        // and the rest of the checks (DESIGN §3).
-        Some("--self-test") => self_test(data_dir_arg),
-        // Debug builds only: a panic after logging starts, to check the
-        // crash report by hand (FEAT-0003).
-        #[cfg(debug_assertions)]
-        Some("--debug-panic") => debug_panic(data_dir_arg),
-        _ => {
-            eprintln!("launchdeck: only --version and --self-test exist yet (milestone M0)");
-            ExitCode::from(2)
+        Mode::Help => {
+            launchdeck_platform_win::attach_parent_console();
+            print!("{}", cli::USAGE);
+            ExitCode::SUCCESS
         }
+        Mode::SelfTest => {
+            launchdeck_platform_win::attach_parent_console();
+            self_test(cli.data_dir)
+        }
+        Mode::Default | Mode::Agent => agent(cli.data_dir),
+        #[cfg(debug_assertions)]
+        Mode::DebugPanic => debug_panic(cli.data_dir),
     }
 }
 
-fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
-    let check = |name: &str| println!("self-test: {name} ...");
-    let fail = |name: &str, why: &dyn std::fmt::Display| {
-        println!("self-test: {name} FAILED: {why}");
-        ExitCode::FAILURE
-    };
+/// Everything a run needs before it does anything.
+struct Started {
+    dd: DataDir,
+    log: LogHandle,
+}
 
-    check("data folder");
-    let (exe, dd) = match resolve_data_dir(data_dir_arg) {
-        Ok(found) => found,
+/// The agent. M0: it starts, logs, and (FEAT-0005) sits in the tray.
+fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
+    let started = match start(data_dir_arg) {
+        Ok(s) => s,
+        Err(e) => {
+            let text = format!("{e:#}");
+            if launchdeck_platform_win::attach_parent_console() {
+                eprintln!("{text}");
+            } else {
+                launchdeck_platform_win::show_error(TITLE, &text);
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+    tracing::info!(
+        "agent started, version {}, data folder {}",
+        env!("CARGO_PKG_VERSION"),
+        started.dd.root().display()
+    );
+    tracing::info!("agent stopped");
+    started.log.flush(Duration::from_secs(5));
+    ExitCode::SUCCESS
+}
+
+fn start(data_dir_arg: Option<PathBuf>) -> anyhow::Result<Started> {
+    let exe = std::env::current_exe().context("Launch Deck can't find its own exe")?;
+    let dd = data_dir::resolve(data_dir_arg.as_deref(), &exe)?;
+    let config = config::load(dd.root())?;
+    let log = start_logging(&exe, &dd, &config)?;
+    Ok(Started { dd, log })
+}
+
+/// `--self-test` (DESIGN §3, M0 scope): one line per check, its name before
+/// its verdict, exit non-zero on the first failure. No window.
+fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
+    fn begin(name: &str) {
+        println!("self-test: {name} ...");
+    }
+    fn fail(name: &str, why: &dyn std::fmt::Display) -> ExitCode {
+        println!("self-test: {name} FAILED: {why:#}");
+        ExitCode::FAILURE
+    }
+
+    begin("data folder");
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return fail("data folder", &e),
+    };
+    let dd = match data_dir::resolve(data_dir_arg.as_deref(), &exe) {
+        Ok(dd) => dd,
         Err(e) => return fail("data folder", &e),
     };
     println!("self-test: data folder ok ({})", dd.root().display());
 
-    check("logging");
-    let handle = match start_logging(&exe, &dd) {
+    begin("config");
+    let config = match config::load(dd.root()) {
+        Ok(c) => c,
+        Err(e) => return fail("config", &e),
+    };
+    println!("self-test: config ok (format {})", config.format);
+
+    begin("logging");
+    let handle = match start_logging(&exe, &dd, &config) {
         Ok(h) => h,
-        Err(e) => return fail("logging", &e),
+        Err(e) => return fail("logging", &format!("{e:#}")),
     };
     let marker = format!("self-test {}", std::process::id());
     tracing::info!("{marker}");
     if !handle.flush(Duration::from_secs(10)) {
         return fail("logging", &"the log writer did not flush within 10 s");
     }
-    let activity = dd.join("logs").join("activity.log");
-    match std::fs::read_to_string(&activity) {
+    match std::fs::read_to_string(dd.join("logs").join(Category::Activity.file_name())) {
         Ok(text) if text.contains(&marker) => println!("self-test: logging ok"),
         Ok(_) => return fail("logging", &"the test line is not in activity.log"),
         Err(e) => return fail("logging", &e),
     }
+
+    println!("self-test: passed");
     ExitCode::SUCCESS
 }
 
 #[cfg(debug_assertions)]
 fn debug_panic(data_dir_arg: Option<PathBuf>) -> ExitCode {
-    let (exe, dd) = match resolve_data_dir(data_dir_arg) {
-        Ok(found) => found,
+    let started = match start(data_dir_arg) {
+        Ok(s) => s,
         Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let handle = match start_logging(&exe, &dd) {
-        Ok(h) => h,
-        Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{e:#}");
             return ExitCode::FAILURE;
         }
     };
     tracing::info!(
-        "about to panic on purpose (--debug-panic), exe {}",
-        exe.display()
+        "about to panic on purpose (--debug-panic), data folder {}",
+        started.dd.root().display()
     );
-    handle.flush(Duration::from_secs(10));
+    started.log.flush(Duration::from_secs(10));
     panic!("--debug-panic: a deliberate panic to check the crash report");
 }
 
-fn resolve_data_dir(data_dir_arg: Option<PathBuf>) -> anyhow::Result<(PathBuf, DataDir)> {
-    let exe = std::env::current_exe()?;
-    let dd = data_dir::resolve(data_dir_arg.as_deref(), &exe)?;
-    Ok((exe, dd))
-}
-
-/// Starts logging into `<data>\logs`, installs it for the whole process,
-/// and installs the crash-report panic hook.
-fn start_logging(exe: &Path, dd: &DataDir) -> anyhow::Result<LogHandle> {
+/// Starts logging into `<data>\logs` with the config's settings, installs it
+/// for the whole process, and installs the crash-report panic hook.
+fn start_logging(exe: &Path, dd: &DataDir, config: &Config) -> anyhow::Result<LogHandle> {
     let home = std::env::home_dir();
-    let redactor = Redactor::new(true, Some(dd.root()), exe.parent(), home.as_deref());
-    let (dispatch, handle) =
-        launchdeck_log::start(LogConfig::new(dd.join("logs"), redactor.clone()))?;
-    tracing::dispatcher::set_global_default(dispatch)?;
+    let redactor = Redactor::new(
+        config.log.redact,
+        Some(dd.root()),
+        exe.parent(),
+        home.as_deref(),
+    );
+    let mut log_config = LogConfig::new(dd.join("logs"), redactor.clone());
+    log_config.keep_days = config.log.keep_days;
+    for (name, level) in &config.log.levels {
+        let Some(category) = Category::ALL.into_iter().find(|c| c.name() == name) else {
+            let known: Vec<_> = Category::ALL.iter().map(|c| c.name()).collect();
+            bail!(
+                "{}: [log.levels] names an unknown category '{name}' (known: {})",
+                dd.join(config::FILE_NAME).display(),
+                known.join(", ")
+            );
+        };
+        log_config.set_level(category, level_filter(*level));
+    }
+    let (dispatch, handle) = launchdeck_log::start(log_config).context("Couldn't start logging")?;
+    tracing::dispatcher::set_global_default(dispatch).context("Couldn't start logging")?;
     crash::install_panic_hook(CrashContext {
         crash_dir: dd.join("crash"),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -115,4 +191,15 @@ fn start_logging(exe: &Path, dd: &DataDir) -> anyhow::Result<LogHandle> {
         recent: handle.recent(),
     });
     Ok(handle)
+}
+
+fn level_filter(level: LogLevel) -> LevelFilter {
+    match level {
+        LogLevel::Off => LevelFilter::OFF,
+        LogLevel::Error => LevelFilter::ERROR,
+        LogLevel::Warn => LevelFilter::WARN,
+        LogLevel::Info => LevelFilter::INFO,
+        LogLevel::Debug => LevelFilter::DEBUG,
+        LogLevel::Trace => LevelFilter::TRACE,
+    }
 }

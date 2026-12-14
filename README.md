@@ -74,8 +74,7 @@ and exits rather than writing anywhere else.
 
 ## Build and run (from M0)
 
-From M0 the workspace exists. Until FEAT-0004 lands, only `--version` and a
-placeholder `--self-test` work:
+From M0 the workspace exists. `--help` lists what works so far:
 
 ```powershell
 cargo build --release -p launchdeck
@@ -91,6 +90,13 @@ cargo run -p launchdeck -- --self-test
 
 Always develop against a scratch `--data-dir`, so a real `LaunchDeckData/` is
 never touched.
+
+A release `LaunchDeck.exe` is a windowed program, so PowerShell doesn't wait for
+it and its output can land after the next prompt. Pipe it to wait:
+
+```powershell
+.\LaunchDeck.exe --self-test | Out-Host
+```
 
 ## Restrictions and non-goals
 

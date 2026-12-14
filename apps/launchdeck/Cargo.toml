@@ -20,6 +20,8 @@ launchdeck-core = { path = "../../crates/launchdeck-core" }
 launchdeck-log = { path = "../../crates/launchdeck-log" }
 launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+tempfile = "3"
 toml = "0.9"

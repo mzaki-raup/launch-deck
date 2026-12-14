@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The command line: `--data-dir`, `--agent`, `--version`, `--help` and `--self-test` (data folder, `config.toml`, logging); mistakes are named and exit 2; the release exe prints to the console that started it, or shows a message box when there is none (FEAT-0004)
+- `config.toml` is read at start: `format` and `[log]` (`redact`, `keep_days`, `[log.levels]`), with errors that name the file and line (FEAT-0004)
 - Logging by category (activity, error, scheduler, supervisor, perf) on a background thread, with size-based rotation, dropped-line notes, redaction of the data, exe and profile folders and of fields marked secret, and a crash report on panic that keeps the newest 20 (FEAT-0003)
 - The data folder: `LaunchDeckData` beside the exe or `--data-dir`, proven writable with a unique probe file, refused with a message naming the folder (and no fallback) when it isn't, and `logs`, `crash`, `state` made inside it (FEAT-0002)
 - The executable is named `LaunchDeck.exe`, in the build, the release assets, the scripts and the docs (CR-0001, ADR-021 amended)

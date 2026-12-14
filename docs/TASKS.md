@@ -180,15 +180,17 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** A category's file is made on its first line, so a self-test run shows only `activity.log`; the routing to the other four is covered by the tests. Levels come from `LogConfig` with DESIGN §13.1's defaults; reading them from `config.toml` arrives with the config loader (FEAT-0004). Values marked secret are fields named `secret` or `secret_*`, written as `***`. Rotation is by size, written in the crate, because `tracing-appender` rotates only by time (DESIGN §2 updated). Times are UTC with a `Z`, so no date crate is needed. App check: `--self-test --data-dir ./tmp-data` wrote `logs\activity.log` and verified its own line after a waiting flush; the debug-only `--debug-panic` wrote `crash\<stamp>.txt` with version, `Windows 10.0 build 26300`, the backtrace and the last line, with the exe path as `<app>`; neither the user name nor the repository path appeared in any log or report.
 
 ### FEAT-0004 · The command line, including `--self-test`
-- **State:** Pending · **Spec:** docs/DESIGN.md §3 (command line) · **Milestone:** M0
+- **State:** Completed · **Spec:** docs/DESIGN.md §3 (command line) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0002, FEAT-0003
-- [ ] `--data-dir`, `--agent`, `--version`, `--help`; an unknown flag is named, not ignored
-- [ ] `--self-test` (M0 scope): data folder, logging, config load; one flushed line per check, the check's name printed before its verdict; exit non-zero on any failure; no window, no tray icon. Later milestones add their checks (DESIGN §3)
-- [ ] Release exe attaches to the parent console for `--version`, `--help` and `--self-test` output
-- [ ] Test: each flag through the real exe; no test opens a window
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `LaunchDeck.exe --version` and `--self-test` from a terminal, against the release build
-- [ ] Docs: DESIGN §3 · README · CHANGELOG · CHECKLIST
+- [x] `--data-dir`, `--agent`, `--version`, `--help`; an unknown flag is named, not ignored
+- [x] `--self-test` (M0 scope): data folder, logging, config load; one flushed line per check, the check's name printed before its verdict; exit non-zero on any failure; no window, no tray icon. Later milestones add their checks (DESIGN §3)
+- [x] Release exe attaches to the parent console for `--version`, `--help` and `--self-test` output
+- [x] Test: each flag through the real exe; no test opens a window
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `LaunchDeck.exe --version` and `--self-test` from a terminal, against the release build
+- [x] Docs: DESIGN §3 · README · CHANGELOG · CHECKLIST
+- **Notes:** The self-test's checks run data folder → config → logging, because logging takes its redaction and levels from `config.toml`. Config at M0 reads `format` and `[log]` (with `[log.levels]`); a missing file means the defaults, and other sections are left for their milestones. Until the supervisor (M1), a plain run is the agent; until FEAT-0005 the agent starts, logs and exits. A usage or startup error with no console to print to is shown in a message box; `--self-test` never opens one. App check: in a real PowerShell tab, the release exe printed `--version`, every self-test line and the named unknown option. PowerShell doesn't wait for a GUI-subsystem exe, so lines from back-to-back runs interleave with the prompt; `| Out-Host` makes it wait (README, GOTCHAS).
 
 ### FEAT-0005 · The tray icon and a single instance
 - **State:** Pending · **Spec:** docs/DESIGN.md §3, §5.5 · **Milestone:** M0

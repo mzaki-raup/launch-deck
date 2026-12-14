@@ -4,7 +4,11 @@
 //! pipe.
 
 #[cfg(windows)]
+mod console;
+#[cfg(windows)]
 mod os_version;
 
+#[cfg(windows)]
+pub use console::{attach_parent_console, show_error};
 #[cfg(windows)]
 pub use os_version::windows_build;

@@ -99,6 +99,8 @@
 | `--self-test` | Headless smoke check for CI and the gate: resolve the data folder, start logging, load and validate `config.toml` and `jobs.toml`, open the state database, round-trip a vault in memory with a test password, plan a dry-run sync between two temporary folders, run a `cmd /c echo` macro, exit non-zero on any failure. No window, no tray icon, no real mount. One flushed line per check, named before its verdict. |
 | `--version`, `--help` | Print and exit. |
 
+M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until the supervisor arrives (M1), a run with no flag is the agent. An unknown option, a mode given twice or a `--data-dir` without a folder exits 2 and names the mistake. A release build has no console of its own: `--version`, `--help` and `--self-test` attach to the console of whoever started them, and a usage or startup error with no console is shown in a message box (never by `--self-test`). At M0 the self-test runs data folder → `config.toml` → logging, since logging takes its settings from the config.
+
 **Threads inside the agent**
 
 | Thread | Responsibility |
@@ -490,6 +492,9 @@ hang_timeout = "30s"
 [log]
 redact = true
 keep_days = 14
+
+[log.levels]                   # optional; per category (§13.1)
+scheduler = "debug"            # off | error | warn | info | debug | trace
 ```
 
 `jobs.toml` example:

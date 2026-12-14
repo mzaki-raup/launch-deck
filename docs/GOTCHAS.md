@@ -50,6 +50,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **`grep -c` the markers after any re-run.** Make each patch step idempotent and test for a marker that exists only after that step; re-running a half-applied patch has duplicated whole functions.
 
 ## Windows Environment and Build
+- **PowerShell doesn't wait for a GUI-subsystem exe.** `.\LaunchDeck.exe --self-test` returns the prompt at once, the exe's lines arrive after it, and back-to-back runs interleave; `$LASTEXITCODE` isn't set either. Pipe it (`| Out-Host`) to wait, or use `Start-Process -Wait -PassThru` for the exit code, as the CI scripts do.
 - **Paging file exhaustion.** `cargo test --workspace` can fail with "the paging file is too small" (os error 1455), then "found invalid metadata files" on every later run. Delete `target/debug` and use `-j 4`.
 - **`LNK1140: limit exceeded for program database`.** Usually a full disk or an oversized PDB, not code. Check free space first; delete `target/debug/incremental`. Don't set `CARGO_PROFILE_DEV_DEBUG=0` on the command line — it changes every fingerprint and rebuilds everything.
 - **Release build fails with "Access is denied".** A running exe keeps its own file locked. `Stop-Process -Name launchdeck -Force` first; with the supervisor and settings app there may be several processes.

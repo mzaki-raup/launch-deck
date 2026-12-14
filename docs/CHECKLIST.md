@@ -34,7 +34,7 @@ Last updated: 2026-12-13
 | Executable named `LaunchDeck.exe` | Completed | CR-0001: binary, scripts, workflows, ADR-021 assets, docs and rules renamed; smoke test passes on `LaunchDeck.exe` |
 | Portable data folder | Completed | FEAT-0002: tests (incl. eight threads at once); `--self-test --data-dir ./tmp-data` made the subtree; an ACL-denied folder was refused and left empty |
 | Logging, crash report, redaction | Completed | FEAT-0003: 14 tests (routing, levels, spans, rotation, drops, secret fields, path redaction, crash report); self-test logs and verifies a line; a debug-only panic wrote a redacted crash report |
-| Command line and `--self-test` | Pending | FEAT-0004 |
+| Command line and `--self-test` | Completed | FEAT-0004: parser tests and six tests through the real exe; release exe checked in a PowerShell tab (`--version`, `--self-test`, an unknown option) |
 | Tray icon and single instance | Pending | FEAT-0005 |
 | Spike: VeraCrypt non-elevated mount | Pending | FEAT-0006 |
 | Spike: `/p` password exposure | Pending | FEAT-0007 |
