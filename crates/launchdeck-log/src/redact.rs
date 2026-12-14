@@ -50,16 +50,36 @@ impl Redactor {
         Self { pairs }
     }
 
-    /// The line with every known folder replaced.
+    /// The line with every known folder replaced. Matching ignores ASCII
+    /// case, as Windows paths do: `d:\tools` and `D:\Tools` are one folder.
     pub fn apply(&self, line: &str) -> String {
         let mut out = line.to_string();
         for (needle, placeholder) in &self.pairs {
-            if out.contains(needle.as_str()) {
-                out = out.replace(needle.as_str(), placeholder);
-            }
+            out = replace_ignoring_ascii_case(&out, needle, placeholder);
         }
         out
     }
+}
+
+/// Replaces every match of `needle`, comparing ASCII letters without case.
+/// ASCII lowercasing keeps every byte offset, so offsets found in the
+/// lowered copy are valid in the original.
+fn replace_ignoring_ascii_case(haystack: &str, needle: &str, with: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_string();
+    }
+    let lower_hay = haystack.to_ascii_lowercase();
+    let lower_needle = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut from = 0;
+    while let Some(found) = lower_hay[from..].find(&lower_needle) {
+        let start = from + found;
+        out.push_str(&haystack[from..start]);
+        out.push_str(with);
+        from = start + needle.len();
+    }
+    out.push_str(&haystack[from..]);
+    out
 }
 
 #[cfg(test)]
@@ -97,6 +117,25 @@ mod tests {
         assert_eq!(
             redactor().apply(r"at \\?\C:\Users\pat\Tools\LaunchDeck\LaunchDeckData\state"),
             r"at <data>\state"
+        );
+    }
+
+    #[test]
+    fn a_path_in_another_case_is_still_redacted() {
+        let r = redactor();
+        assert_eq!(
+            r.apply(r"opened c:\users\PAT\tools\launchdeck\LaunchDeckData\jobs.toml"),
+            r"opened <data>\jobs.toml"
+        );
+        assert_eq!(r.apply(r"C:\USERS\PAT\Desktop"), r"<home>\Desktop");
+    }
+
+    #[test]
+    fn non_ascii_text_around_a_match_survives() {
+        let r = redactor();
+        assert_eq!(
+            r.apply(r"é C:\Users\pat\Dökumente ü"),
+            r"é <home>\Dökumente ü"
         );
     }
 

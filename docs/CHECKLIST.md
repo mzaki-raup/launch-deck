@@ -35,7 +35,7 @@ Last updated: 2026-12-13
 | Portable data folder | Completed | FEAT-0002: tests (incl. eight threads at once); `--self-test --data-dir ./tmp-data` made the subtree; an ACL-denied folder was refused and left empty |
 | Logging, crash report, redaction | Completed | FEAT-0003: 14 tests (routing, levels, spans, rotation, drops, secret fields, path redaction, crash report); self-test logs and verifies a line; a debug-only panic wrote a redacted crash report |
 | Command line and `--self-test` | Completed | FEAT-0004: parser tests and six tests through the real exe; release exe checked in a PowerShell tab (`--version`, `--self-test`, an unknown option) |
-| Tray icon and single instance | In-Progress | FEAT-0005: menu, Pause All, Open Settings and Exit checked by hand; second launch hands over; idle 2.20 MB private / 0.0 ms CPU in 60 s; lock and unlock logged; **not made:** sleep and resume |
+| Tray icon and single instance | In-Progress | FEAT-0005: menu, Pause All, Open Settings and Exit checked by hand; second launch hands over; idle 2.20 MB private / 0.0 ms CPU in 60 s; lock and unlock logged; **not made:** sleep and resume, and a real dead-icon removal (Explorer here drops a killed run's icon itself) |
 | Spike: VeraCrypt non-elevated mount | Pending | FEAT-0006 |
 | Spike: `/p` password exposure | Pending | FEAT-0007 |
 | Spike: shares with saved credentials | Pending | FEAT-0008 |

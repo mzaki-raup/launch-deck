@@ -106,6 +106,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Logging
+- **Redaction that matches case leaks Windows paths.** `D:\Tools` and `d:\tools` are one folder, and a path can reach a line in either form (typed on a command line, or canonicalized). Match without ASCII case, and test with a different drive-letter case (FEAT-0003).
 - **Dropping a `tracing-appender` guard is not a flush you can rely on.** It waits about 1.1 s and returns silently; a self-test that read the log right after failed 4 runs in 20 under load. Wait for the line with a bounded loop.
 - **A test that unwraps a process-wide `init()` is order-dependent.** `tracing`'s global subscriber and any `OnceLock` are claimed by one test thread; the others get "already initialised". Tolerate a sibling having initialised first and assert the resulting state, or build a local instance.
 

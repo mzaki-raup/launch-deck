@@ -18,12 +18,13 @@ ADR-017 is **Superseded** by ADR-020 because it misread the answer to Q2.
 ADR-021 is **Accepted** (the owner asked for the pipelines on 2026-12-14),
 except when publishing starts, which is open question 14.
 ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
+ADR-022 (the M0 dependencies and the tray API) is **Proposed**.
 
 ---
 
 ## ADR-001 · A Cargo workspace of `launchdeck-*` crates, not a single crate
 
-**Status:** Accepted (2026-12-14, FEAT-0001) · **Milestone:** M0
+**Status:** Proposed · code builds on it since FEAT-0001 (2026-12-14), awaiting the owner's approval · **Milestone:** M0
 
 **Context.** Windows code must stay isolated, and the job engine, vault, sync
 planner and macro model must be testable without Windows. A single crate makes
@@ -235,7 +236,7 @@ mount jobs that detect "already mounted" so a resume never mounts twice
 
 ## ADR-012 · Logging local, by category, secrets never logged
 
-**Status:** Accepted (2026-12-14, FEAT-0003) · **Milestone:** M0, M1
+**Status:** Proposed · code builds on it since FEAT-0003 (2026-12-14), awaiting the owner's approval · **Milestone:** M0, M1
 
 **Decision.** `tracing` with one rolling file per category (DESIGN §13), a
 background log thread, `redact = true` by default, mount command lines
@@ -460,3 +461,36 @@ yet, and must not publish anything before the owner says when releases start.
 - The Linux job leaves out any crate that depends on `launchdeck-platform-win`,
   even under `cfg(windows)` only, and fails outright if that would drop
   `launchdeck-core`, `-vault`, `-sync` or `-macro`.
+
+---
+
+## ADR-022 · M0's dependencies, and the tray on the raw Windows API
+
+**Status:** Proposed (2026-12-14, FEAT-0001–0005), awaiting the owner's approval · **Milestone:** M0
+
+**Context.** The rules ask for an ADR for every new dependency. M0 added the
+first ones, all from DESIGN §2's table, with one departure: DESIGN §2
+recommended `tray-icon` + `muda` for the tray. M0 needs the icon's own window
+handle (to remove a dead run's icon without a GUID, which Windows ties to the
+exe's path), a hidden top-level window for session and power broadcasts, and
+balloons (`NIF_INFO`) for spike 6.
+
+**Decision.**
+
+| Crate | Where | Why |
+|---|---|---|
+| `windows` 0.62 | `launchdeck-platform-win` (Windows targets only) | All Win32 calls: the console, the message box, the mutex, the tray, session events, `RtlGetVersion` |
+| `serde` + `toml` | `launchdeck-core` | `config.toml` |
+| `thiserror` | library crates | Typed errors |
+| `anyhow` | `apps/launchdeck` only | Errors at the top |
+| `tracing` + `tracing-subscriber` (`registry`, no default features) | `launchdeck-log`, the app | Category logging; size-based rotation is in `launchdeck-log`, since `tracing-appender` rotates by time only |
+| `crossbeam-channel` | `launchdeck-log` | The bounded channel to the log thread (ADR-003) |
+| `tempfile` | dev-dependency | Tests write only into folders they created |
+
+The tray is `Shell_NotifyIconW` and a popup menu through the `windows` crate,
+not `tray-icon` + `muda`.
+
+**Consequences.** Two fewer crates and no hidden window of a library's
+making. The tray code is ~350 lines of `unsafe` Win32 in
+`launchdeck-platform-win`, each block with a `// SAFETY:` comment. `cargo deny
+check` passes on the set.
