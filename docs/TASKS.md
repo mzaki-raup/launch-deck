@@ -280,7 +280,7 @@ here may start until the owner says yes to M0.
 - [ ] Gate: no code yet; the workflows skip their Rust steps until FEAT-0001 creates `Cargo.toml`
 - [ ] App: first branch green on both forges; with publishing on, one release published, verified and mirrored (needs the repositories, the key and the secrets: docs/CI-CD.md setup guide)
 - [x] Docs: docs/CI-CD.md · keys/README.md · ADR-021 · DESIGN §16 · ROADMAP Q14 · CHANGELOG · CHECKLIST · README · rules (git, docs-and-release) · CLAUDE.md
-- **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. Written before the repositories exist, so nothing here has run on a forge. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
+- **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. On 2026-12-14 `feat/m0-ci-cd` ran green on both forges and was merged; GitHub CI on `main` was green too, with the Rust steps skipped (no `Cargo.toml`). The App box stays open for the publishing half. Forgejo shows `::notice::`/`::warning::` lines only in step logs, not as annotations, so the guide now names the step to open. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
 
 ---
 

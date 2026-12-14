@@ -37,6 +37,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **`cargo install cargo-about` installs nothing unless you ask for its `cli` feature.** It is `cargo install cargo-about --locked --features cli`. Its notices must ignore the workspace's own crates (`private = { ignore = true }`).
 - **A pipeline step that "skips when unconfigured" and exits 0 is indistinguishable from one that works.** Make a skip visible in the run summary, and an error once the thing has been configured.
 - **Have the signing key and `keys/minisign.pub` in place before the first `feat:` reaches `main`**, or every push re-attempts the same release and fails at signing.
+- **Forgejo shows no annotations and no step summary.** A `::notice::` or `::warning::` line, or anything written to `$GITHUB_STEP_SUMMARY`, shows on GitHub's run page but on Forgejo is only a line in that step's log. So a Forgejo release that stopped on purpose looks like a plain green run. Docs that say "check the run summary" must name the step log to open on Forgejo (FEAT-0012).
 - **An out-of-memory CI failure looks like a code failure** (`could not compile <crate>`, the crate merely unlucky). If CI runs on this machine, check nothing else was building first, and pass `-j 4` in CI too.
 
 ## Patch Scripts and Text Editing

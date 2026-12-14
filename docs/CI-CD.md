@@ -59,6 +59,13 @@ Each workflow also runs:
 checks and the Pester tests, and passes with a notice that the Rust steps
 were skipped. Release planning likewise stops with a notice.
 
+**Where a notice or warning shows.** GitHub shows `::notice::` and
+`::warning::` lines as annotations on the run page, and the step summary
+below it. Forgejo shows neither: there they are only lines in the step's log.
+On Forgejo, open the run and expand the step that wrote them: **Conflict
+markers, scripts, workspace** in CI, **Plan the release** for a release that
+stopped, and **Hand the release to the GitHub mirror** for the hand-off.
+
 **The Forgejo runner is the owner's own Windows machine:**
 
 - Every whole-workspace build on it passes `-j 4`.
@@ -95,7 +102,12 @@ before it publishes anything.
 variable `LD_RELEASES` to `on` ([step 3](#3-add-the-secrets-and-variables)).
 When releases should start is open question 14 in
 [ROADMAP.md](ROADMAP.md#open-questions). Until it is on, every push to `main`
-stops after planning, with a notice on the run, and nothing is tagged.
+stops after planning and nothing is tagged. The run is green, and its
+**Plan the release** step log says why it stopped. Before M0 that is
+"No Cargo.toml yet"; the planner checks for `Cargo.toml` before it checks
+`LD_RELEASES`, so "Publishing is off" appears only once the workspace exists.
+GitHub runs only CI on `main`: its release workflow starts when a `v*` tag
+arrives, and only Forgejo's release job creates one.
 
 **Once it is on**, every push to `main` is a release candidate.
 `scripts/next-release.ps1` reads the commit subjects since the last tag:
@@ -310,8 +322,9 @@ overwrite the secret. You can then publish the missed tag on GitHub by hand:
 - A **404** means the URL is wrong, or the token can't see the repository.
 
 **If the mirror secrets are missing**, the hand-off step doesn't fail: it
-prints a warning on the run summary and exits 0. Check the summary of the
-first release.
+prints a warning and exits 0. On Forgejo that warning is only in the
+**Hand the release to the GitHub mirror** step log, so read it for the first
+release.
 
 ### 5. Turn on publishing (when releases should start)
 
@@ -323,7 +336,8 @@ first release.
 4. Watch that first run to the end:
    - "Published v0.1.0" appears.
    - The verification step passes.
-   - The summary says "pushed v0.1.0 to the GitHub mirror".
+   - The **Hand the release to the GitHub mirror** step log says "pushed
+     v0.1.0 to the GitHub mirror".
    - GitHub's **Actions** tab shows its own Release run for `v0.1.0`, green.
 
 ### Setup checklist
