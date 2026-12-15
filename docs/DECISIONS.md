@@ -128,7 +128,7 @@ unless the recovery key was printed.
 
 ## ADR-006 · Network passwords stay in Windows Credential Manager
 
-**Status:** Proposed · **Milestone:** M1 (spike 3 in M0)
+**Status:** Accepted (owner, 2026-12-15; confirmed by ADR-025) · **Milestone:** M1 (spike 3 in M0)
 
 **Context.** The idea says network passwords come from the OS.
 
@@ -249,7 +249,7 @@ passwords. Nothing uploaded.
 
 ## ADR-013 · Notifications through the tray balloon, no AppUserModelID
 
-**Status:** Proposed · **Milestone:** M1 (spike 6 in M0)
+**Status:** Accepted (owner, 2026-12-15; confirmed by ADR-028) · **Milestone:** M1 (spike 6 in M0)
 
 **Context.** Proper toasts for an unpackaged app need an AUMID, registered in
 the registry or through a Start-menu shortcut — a write outside the data

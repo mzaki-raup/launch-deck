@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- ADR-006 (shares use the credential Windows saved) and ADR-013 (notifications as tray balloons) accepted by the owner
 - ADR-025 to ADR-028 (spikes 3–6) accepted by the owner
 - Ledger: the CI/CD checklist row and FEAT-0012's smoke-test and Gate boxes now match what CI runs
 - Spike 6 (FEAT-0011) recorded in ADR-028: on Windows 11 tray balloons show as toasts without an AppUserModelID, only a click on the toast itself reaches the app, and Do not disturb drops them; Windows 10 isn't checked yet
