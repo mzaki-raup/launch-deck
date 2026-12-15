@@ -67,12 +67,21 @@ accounts and no cloud.
   - an error message
   - a test assertion message
   - the IPC log
-- **Handing a secret to a child process.** Use stdin or an environment
-  variable where the program allows. VeraCrypt's `/p` argument is the one
-  documented exception (DESIGN §5.3, spike 2):
-  - Its command line is redacted (`/p ***`) everywhere Launch Deck logs or
-    shows it.
-  - The process is waited on and not kept alive.
+- **Handing a secret to a child process.** Use stdin, an environment
+  variable or a one-time pipe where the program allows (DESIGN §5.3,
+  ADR-024).
+  - **A keyfile container gets its key over a pipe.** The pipe has a random
+    name, is first-instance-only, and has a current-user-only DACL. It
+    serves the bytes once, only to the `VeraCrypt.exe` Launch Deck started
+    (client PID check), and closes when VeraCrypt exits.
+  - **VeraCrypt's `/p` is the one exception**, used only for a container
+    that keeps a password. Any same-user process can read it for the whole
+    run (spike 2), so:
+    - its command line is redacted (`/p ***`) everywhere Launch Deck logs or
+      shows it
+    - the process is waited on and not kept alive
+    - the Mounts page marks the container and explains how to switch it to
+      a keyfile.
 - **Network passwords are never stored by Launch Deck** (ADR-006).
   - Windows Credential Manager holds them.
   - `WNetAddConnection2W` is called with `NULL` credentials, so Windows

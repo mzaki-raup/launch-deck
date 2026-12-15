@@ -55,8 +55,9 @@ Always also read the matching section of
   - Container passwords and vault values are `secrecy`/`zeroize` types with no
     printable form.
   - A secret never reaches a log, a crash report, a config file, an export, a
-    test assertion message or a command line, except VeraCrypt's `/p`, the one
-    documented exception (DESIGN §5.3).
+    test assertion message or a command line, except VeraCrypt's `/p` for a
+    container that keeps a password, the one documented exception (DESIGN
+    §5.3, ADR-024). A keyfile container gets its key over a one-time pipe.
   - Network passwords are never stored by Launch Deck.
 - **Sync never loses a file.** These guards are never bypassed, including by
   real-time runs (DESIGN §8.4):

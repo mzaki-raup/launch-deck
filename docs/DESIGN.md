@@ -199,7 +199,8 @@ All of it lives in `launchdeck-platform-win` (§17).
   - **Portable VeraCrypt** (a `veracrypt_path` to a copy whose driver isn't installed as a service) still works, but asks for UAC on every mount and dismount, and its unelevated exit code is always 0. Launch Deck then judges the outcome only by the volume appearing, and a declined prompt shows as a mount that didn't happen (`failed`, "the volume didn't appear; was the UAC prompt declined?"). The Mounts page names the mode it found (installed, or portable with prompts) and suggests installing VeraCrypt for unattended mounts.
   - Rejected (spike 1): an elevated Task Scheduler helper task. It worked, but it runs an exe from the portable folder, which any program running as the user can overwrite, so it would hand out admin rights with no prompt.
 - **TrueCrypt ✔ Decided (Q3, Q15).** A mount job with `truecrypt = true` passes `/tc`, which works only with a VeraCrypt below 1.26 (1.26 removed TrueCrypt mode). The owner's PC runs **installed VeraCrypt 1.25.9** for this reason (ADR-023). Only one VeraCrypt version can run on a PC: an installed one blocks every other version's driver ("An incompatible version of the VeraCrypt driver is currently running"), so there is no per-job older VeraCrypt beside an installed newer one. Before passing `/tc`, the agent reads the exe's numeric `VS_FIXEDFILEINFO` version (the version string of 1.25.9 is only `1.25`) and refuses a version of 1.26 or later, naming it; passing `/tc` anyway would hang the run on 1.26's modal "Error while parsing command line" dialog. The settings page warns that 1.25.9 lacks later security fixes, and suggests converting the volumes to VeraCrypt format and then moving to the current version.
-- Keyfiles: paths to keyfiles are stored in the vault entry, not the password; a keyfile on a removable drive is resolved through path tokens (§10.4).
+- **Secret delivery ✔ Decided (ADR-024).** A container whose vault entry holds keyfile bytes and no password is mounted with `/k \\.\pipe\LaunchDeck-<random> /tryemptypass y` and no `/p`. A one-time pipe (first instance only, current-user DACL) serves the bytes to the `VeraCrypt.exe` Launch Deck started, checked by client PID, and to nothing else. A container with a password falls back to `/p` (redacted, waited on), and the Mounts page marks it and explains how to switch it to a keyfile.
+- Keyfiles: a keyfile used for the pipe route is stored *in* the vault entry (its bytes, as a secret). Other keyfiles are stored as paths in the entry; a keyfile on a removable drive is resolved through path tokens (§10.4).
 
 ### 5.4 Input hooks and injection
 
@@ -262,7 +263,7 @@ The owner chose **unlock without asking** as the default.
 
 | Entry type | Fields |
 |---|---|
-| `container` | volume path, password, PIM, hash, keyfile paths, notes |
+| `container` | volume path, password and/or keyfile bytes (ADR-024), PIM, hash, keyfile paths, notes |
 | `generic_secret` | name, value — for scripts that need a token; passed to the script as an environment variable it names, never as an argument |
 
 The vault holds **no** network passwords (§5.2).
@@ -271,7 +272,7 @@ The vault holds **no** network passwords (§5.2).
 
 - Secrets are `secrecy::SecretString`/`SecretBox` (zeroized on drop, no `Display`/`Debug` that prints them).
 - The unlocked vault key lives only in the agent. The settings process asks the agent over IPC for a vault *operation* (add, change, delete an entry); it never receives the vault key, and receives an entry's secret only when the user clicks "Show" on it.
-- A secret handed to a child process is the weakest point (§5.3, §9.1). It goes through stdin or an environment variable where the program allows; VeraCrypt's `/p` is the documented exception.
+- A secret handed to a child process is the weakest point (§5.3, §9.1). It goes through stdin, an environment variable or a one-time pipe where the program allows; VeraCrypt's `/p`, for containers that keep a password, is the documented exception (ADR-024).
 
 ---
 
@@ -630,7 +631,7 @@ No secret ever reaches a log: vault values are `secrecy` types; mount command li
 | Asset | Threat | Defence |
 |---|---|---|
 | Container passwords | Disk theft or copy of the data folder | Vault: Argon2id + XChaCha20-Poly1305; nothing in plain text on disk |
-| Container passwords | Another process of the same user | `/p` is readable for the whole VeraCrypt run, 1.5 s for a mount and 12.8 s for a wrong password (spike 2, ADR-024), and is logged permanently where command-line auditing is on; a keyfile served over a one-time pipe avoids it (ADR-024, the owner's decision); key never leaves the agent; vault auto-lock |
+| Container passwords | Another process of the same user | `/p` is readable for the whole VeraCrypt run, 1.5 s for a mount and 12.8 s for a wrong password (spike 2), and is logged permanently where command-line auditing is on. So a keyfile volume is mounted through a one-time pipe that serves only the started `VeraCrypt.exe`, and `/p` remains only for volumes that keep a password (ADR-024); key never leaves the agent; vault auto-lock |
 | Network passwords | Launch Deck storing them | It doesn't: Credential Manager does (§5.2) |
 | Vault key in memory | Swap, crash dumps | `zeroize` on lock; no minidumps by default; crash reports contain no secrets |
 | Mirror target | Wrong disk, unmounted volume, empty source | Identity marker, empty-source and mass-deletion guards, versions (§8.4) |

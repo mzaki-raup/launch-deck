@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Decided: a container switched to a keyfile gets its key over a one-time named pipe, so no secret is on VeraCrypt's command line; `/p` stays only for containers that keep a password (ADR-024, FEAT-0007)
 - Spike 2 (FEAT-0007) recorded in ADR-024: VeraCrypt's `/p` password is readable by any same-user process for the whole run; a keyfile served over a named pipe avoids the command line
 - Spike 1 (FEAT-0006) closed by the owner; mounting a real TrueCrypt volume with `/tc` is deferred to FEAT-0015 (M1)
 - Decided: TrueCrypt volumes work through installed VeraCrypt 1.25.9; only one VeraCrypt version can run on a PC, and the version is read from the exe's numeric version fields (ROADMAP question 15, ADR-023)

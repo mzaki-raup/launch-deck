@@ -636,7 +636,7 @@ prompts**.
 
 ## ADR-024 · Spike 2: the `/p` password is readable for the whole VeraCrypt run; a keyfile served over a named pipe avoids it
 
-**Status:** Proposed (2026-12-15, FEAT-0007); which route Launch Deck uses is the owner's decision · **Milestone:** M0 (spike 2), M1 · **Amends:** ADR-008
+**Status:** Accepted (owner, 2026-12-15: option 2) · **Milestone:** M0 (spike 2), M1 · **Amends:** ADR-008
 
 **Context.** DESIGN §5.3 passes a container's password to `VeraCrypt.exe` with
 `/p`, the one documented exception to "no secret on a command line". Spike 2
@@ -694,3 +694,21 @@ but ties Launch Deck to the driver's structure layout per version.
 
 **Recommendation:** option 2. It removes the exposure wherever the user opts
 in, and changes nothing for the volumes they don't touch.
+
+**Decision (owner, 2026-12-15): option 2, a pipe keyfile with a `/p` fallback.**
+- A container vault entry holds either a password or keyfile bytes (or
+  both). Keyfile bytes are a `secrecy` type like the password.
+- A volume whose entry has keyfile bytes and no password is mounted with
+  `/k \\.\pipe\LaunchDeck-<random> /tryemptypass y` and no `/p`. The pipe:
+  - is created per mount, with a random name and `FILE_FLAG_FIRST_PIPE_INSTANCE`
+  - has a DACL for the current user only
+  - serves the bytes once, and only to a client whose PID is the
+    `VeraCrypt.exe` Launch Deck just started; any other client is
+    disconnected and logged as a warning
+  - is closed when VeraCrypt exits.
+- A volume with a password still uses `/p`, redacted in every log, waited on
+  and never kept alive. The Mounts page marks such a volume ("password on
+  VeraCrypt's command line") and explains how to switch it to a keyfile
+  (VeraCrypt → Volume → Change password, once per volume).
+- All of this lives in `launchdeck-platform-win` (the pipe) and the mount job
+  (choosing the route); the vault only stores the bytes.

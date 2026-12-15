@@ -246,7 +246,7 @@ branch `feat/m0-foundation`, one commit per item.
   - **Alternatives:** a keyfile-only container mounted with `/k … /tryemptypass y` and no `/p` (exit 0), and also with a named pipe as the keyfile path (exit 0; the key was served once to the started `VeraCrypt.exe`).
   - The alternatives box stays open: "anything newer VeraCrypt versions offer" wasn't checked, because 1.26 is no longer installed.
   - **Persistence:** command-line auditing is off and there is no Sysmon on this PC.
-  - **Waiting on:** the owner's choice between ADR-024's options. Gate run 2026-12-15 (the spike changed no code).
+  - **Decided (owner, 2026-12-15):** option 2, a pipe keyfile with a `/p` fallback; ADR-024 is Accepted. Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0008 · Spike: connecting a share with a credential saved in Credential Manager
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.2, §5.6 (spike 3) · **Milestone:** M0
