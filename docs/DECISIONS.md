@@ -91,6 +91,8 @@ on.
 *Amended 2026-12-13 (owner, Q2):* if mounts need admin rights and the user
 turns on *Mount without prompts*, one on-demand Task Scheduler task is the
 second write outside the folder (ADR-020). Nothing else.
+*Amended 2026-12-15 (ADR-023):* that task is dropped. Mounts use installed
+VeraCrypt, so the HKCU `Run` value is again the only write outside the folder.
 
 **Consequences.** A slightly larger exe. A folder under `Program Files` is
 refused. Paths on the exe's own drive are stored with `{LD_DRIVE}`.
@@ -376,9 +378,9 @@ where it isn't.
 
 ## ADR-020 · Elevated mounts run unattended through an on-demand task approved once
 
-**Status:** Accepted 2026-12-13 (owner, Q2: admin rights without user intervention) · **Milestone:** M1 (spike 1 in M0) · **Supersedes:** ADR-017
+**Status:** Superseded by ADR-023 (2026-12-15); was Accepted 2026-12-13 (owner, Q2: admin rights without user intervention) · **Milestone:** M1 (spike 1 in M0) · **Supersedes:** ADR-017
 
-**Amended 2026-12-14 (spike 1):** the spike found this task to be a silent elevation route (the helper exe sits in a folder any program running as the user can overwrite). The owner chose installed VeraCrypt instead; ADR-023 proposes superseding this record once installed VeraCrypt is shown to mount with no prompt.
+**Superseded by ADR-023 (2026-12-15).** Spike 1 found this task to be a silent elevation route: the helper exe sits in a folder any program running as the user can overwrite. The owner chose installed VeraCrypt instead, which mounts unelevated with no prompt. Nothing below is built.
 
 **Context.** If VeraCrypt needs admin rights to mount, the agent (started
 unelevated from the HKCU `Run` value) can't mount at logon without a UAC
@@ -502,7 +504,7 @@ check` passes on the set.
 <!-- spike1-recorded -->
 ## ADR-023 · Spike 1: mounting needs admin with portable VeraCrypt; use installed VeraCrypt instead of the helper task
 
-**Status:** Proposed (2026-12-14, FEAT-0006). The owner chose installed VeraCrypt over ADR-020's helper task; awaiting the check that installed VeraCrypt 1.26.31 mounts with no prompt · **Milestone:** M0 (spike 1), M1 · **Amends:** ADR-008, ADR-020
+**Status:** Accepted (owner, 2026-12-14; confirmed by measurement 2026-12-15, FEAT-0006) · **Milestone:** M0 (spike 1), M1 · **Supersedes:** ADR-020 · **Amends:** ADR-004, ADR-008
 
 **Context.** Spike 1 asks whether the agent, started unelevated, can mount a
 VeraCrypt file container, and what VeraCrypt reports for each outcome.
@@ -562,12 +564,33 @@ installed) before the first run. Every call used `/q /s`.
 installer sets the driver up as a service once (one UAC prompt, at install).
 Portable VeraCrypt still works, but prompts on every mount, as above.
 
-Still to be measured (FEAT-0006): that installed 1.26.31 mounts and dismounts
-with **no** prompt from an unelevated process, and its exit codes for the
-cases above. Until then this record stays Proposed and ADR-020 stays as
-written.
+**Confirmed 2026-12-15 with installed VeraCrypt 1.26.31** (the owner ran the
+signed installer, SHA-256 checked against the release; the driver is the
+`veracrypt` kernel service, `SYSTEM_START`). Every call ran unelevated with
+`/q /s`, while a watcher counted `consent.exe` starts: **0 UAC prompts**.
 
-**Consequences, once confirmed.**
+| Case | Installed 1.26.31, unelevated |
+|---|---|
+| Mount, success | exit 0 in 1.8 s, letter present on return |
+| Already mounted (same file, another letter) | exit 0 in 0.2 s, nothing new mounted |
+| Letter taken | exit 1 in 0.1 s |
+| Missing container file | exit 1 in 0.1 s |
+| Wrong password | exit 1 in 10.6 s |
+| Dismount `/d <letter>` | exit 0 in 1.6 s, letter gone |
+| `/tc` (TrueCrypt mode) | **a modal "Error while parsing command line" dialog despite `/q /s`**; the process waits until someone clicks OK |
+
+A 1.24-format container (AES, SHA-512) mounted under 1.26.31 unchanged. Not
+checked: a cold start after a reboot (the driver starts at boot, so it should
+be the same).
+
+**Consequences.**
+- Launch Deck never passes `/tc` to a VeraCrypt without TrueCrypt mode: it
+  would hang the run on a dialog. The version check (ADR-008 amendment) comes
+  before the call, not after.
+- A portable VeraCrypt still works, with a UAC prompt for every mount and
+  dismount and a meaningless exit code. The Mounts page says so and suggests
+  installing VeraCrypt for unattended mounts. Launch Deck then judges the
+  outcome only by the volume appearing.
 - ADR-020 is superseded, and no Task Scheduler task is written. The only write
   outside the data folder is the HKCU `Run` value again (ADR-004 as amended
   by ADR-020 loses its second item).

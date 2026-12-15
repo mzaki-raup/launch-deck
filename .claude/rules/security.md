@@ -25,24 +25,19 @@ accounts and no cloud.
   - It is refreshed on each launch, so a moved portable folder still starts.
   - It is deleted when the option is turned off.
 - **Any other write outside the folder needs the owner's decision and an ADR
-  first.** The one approved besides the `Run` value is the on-demand
-  mount-helper task (ADR-020), created only with the user's one-time UAC
-  approval and deleted when the option is turned off. No other registry key,
-  ever — not even a persistent drive mapping (`HKCU\Network`).
-- **Admin rights stay narrow (ADR-020).** Unattended elevated mounts go
-  through `LaunchDeck.exe --mount-helper`, started by the approved task. The
-  helper:
-  - verifies the pipe server is the registered `LaunchDeck.exe` running as
-    the same user before accepting anything
-  - accepts only structured `mount` / `dismount` requests and builds
-    VeraCrypt's arguments itself — never a raw command line, never anything
-    else
-  - receives the password over the pipe, never as an argument of the task
-  - exits after one request
+  first.** No other registry key, no scheduled task, ever — not even a
+  persistent drive mapping (`HKCU\Network`).
+- **Launch Deck never elevates for a mount (ADR-023).** Installed VeraCrypt
+  mounts unelevated with no prompt. A portable VeraCrypt elevates itself with
+  a UAC prompt on every call; Launch Deck doesn't help it, and judges the
+  outcome by the volume appearing, never by its exit code.
+  - Never build a route that runs anything elevated without a prompt. An
+    elevated task that runs an exe from the portable folder is a silent
+    elevation route for any program running as the user (spike 1).
+  - Never pass `/tc` to a VeraCrypt without TrueCrypt mode: 1.26 answers with
+    a modal dialog and the run hangs.
 - **The agent and every script stay unelevated.** A script's "run as admin"
-  goes through `runas` and shows UAC every time. Without the mount-helper
-  option, an elevated mount falls back to `runas` too; a declined prompt is
-  `cancelled`, not retried.
+  goes through `runas` and shows UAC every time.
 - **The sync engine's writes are the user's data, not app data.** Its
   per-target `.launchdeck/` folder (marker and versions) lives on the target
   the user chose.
@@ -134,9 +129,9 @@ must-fix finding:
   - runs inside a Job Object with kill-on-close
   - uses `CREATE_NO_WINDOW` unless the job says `visible`
   - has a timeout
-- **Script elevation is never silent.** A script's "Run as admin" goes
-  through `runas`, and the UAC prompt shows every time. Only mounts have the
-  unattended route (ADR-020).
+- **Elevation is never silent.** A script's "Run as admin" goes through
+  `runas`, and the UAC prompt shows every time. Nothing has an unattended
+  elevated route (ADR-023).
 - **Imported settings (`.ldpack`):**
   - The import shows every job, command and path before anything is enabled.
   - Every imported job arrives **disabled**.

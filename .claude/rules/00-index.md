@@ -47,10 +47,9 @@ Always also read the matching section of
   - If that folder isn't writable, say so and exit. Never fall back to
     `%LOCALAPPDATA%`, `%APPDATA%`, `%TEMP%` or anywhere else.
   - The one write outside it is the single HKCU `Run` value for "Start with
-    Windows", made only while that option is on, plus the on-demand
-    mount-helper Task Scheduler task, made only if mounts need admin rights
-    and the user approved *Mount without prompts* (ADR-020). Any other write
-    outside needs the owner's decision and an ADR.
+    Windows", made only while that option is on. Any other write outside
+    needs the owner's decision and an ADR. (ADR-023 dropped the mount-helper
+    task.)
   - Never commit `LaunchDeckData/` or `tmp-data/`.
 - **No secret leaks.**
   - Container passwords and vault values are `secrecy`/`zeroize` types with no

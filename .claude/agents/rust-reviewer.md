@@ -94,9 +94,9 @@ You review Launch Deck changes. You do not fix them; you report.
      belongs
    - an import that enables jobs or extracts without zip-slip checks
    - a keyboard hook or keystroke recording of any kind
-   - elevation outside the approved mount-helper route (ADR-020), or a helper
-     that accepts anything but structured mount/dismount requests from a
-     verified agent
+   - any elevation without a UAC prompt (a scheduled task, a service, a
+     helper; ADR-023 dropped the mount-helper route), or `/tc` passed to a
+     VeraCrypt that lacks TrueCrypt mode
 8. **Rust hygiene.** Flag:
    - `unwrap()` or a bare `expect()` outside tests
    - a crate-wide allow attribute, or a scoped allow with no reason

@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Changed: mounts use installed VeraCrypt, which mounts unelevated with no prompt; the elevated mount-helper task (ADR-020) is dropped as a silent elevation route, so the HKCU `Run` value is again the only write outside the data folder (ADR-023, FEAT-0006)
 - Spike 1 (FEAT-0006) recorded in ADR-023: portable VeraCrypt needs admin for every mount and its unelevated exit code is always 0; the owner chose installed VeraCrypt over the helper task (ADR-020), pending a no-prompt check
 - The Launch Deck icon on `LaunchDeck.exe`, in the tray and atop the README, with every size built from one source by `scripts/make-icons.py` (FEAT-0014)
 - Fixed: log and crash-report redaction now matches folders regardless of letter case, as Windows does (FEAT-0003)

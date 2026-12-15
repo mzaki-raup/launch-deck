@@ -110,9 +110,9 @@ it and its output can land after the next prompt. Pipe it to wait:
 - Starts at user logon, not before it (no Windows service in v1).
 - Drives VeraCrypt; doesn't replace it. TrueCrypt volumes only through an
   older VeraCrypt you point at (newer VeraCrypt dropped TrueCrypt mode).
-- If VeraCrypt needs admin rights to mount, you approve one Task Scheduler
-  task once (one UAC prompt); after that mounts run without prompts. Only a
-  small mount helper runs elevated — never Launch Deck itself or your scripts.
+- Unattended mounts need VeraCrypt installed (its installer asks for admin
+  rights once). A portable VeraCrypt works too, but shows a UAC prompt for
+  every mount. Launch Deck itself and your scripts never run elevated.
 - No cloud storage APIs; targets are paths.
 - Windows only in v1.
 - No telemetry, no analytics, no crash upload.
