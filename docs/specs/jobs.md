@@ -47,9 +47,9 @@ Any other top-level key is an error.
 | `kind` | string | required | `mount` or `macro.script` in M1 (§4.4) |
 | `triggers` | array of inline tables | `[]` | §4.3. Every job can also be run by hand |
 | `conditions` | inline table | none | All that are given must hold (DESIGN §4.3): `on_ac_power` (bool), `path_exists` (path), `host_reachable` (host name or address), `idle_for` (duration), `network_name` (string) |
-| `depends_on` | array of ids | `[]` | Each must be another job's `id`. A cycle is an error naming the jobs in it |
+| `depends_on` | array of ids | `[]` | Each must be another job's `id`. A cycle through `depends_on` and `after` triggers is an error naming the jobs in it |
 | `catch_up` | string | `"once"` | `once` or `skip` (DESIGN §4.2) |
-| `retry` | inline table | config's `[retry]` | `{ attempts = <0–10>, delay = <duration> }` |
+| `retry` | inline table | config's `[retry]` delays | `{ delay = <duration> }`. Only the delay is per job; the number of retries is fixed by the trigger (DESIGN §4.4) |
 | `notify` | inline table | none | `{ on_failure = true }`: a notice when this job fails for good |
 
 ### 4.3 Triggers
@@ -60,7 +60,7 @@ Each entry has exactly one trigger key:
 |---|---|
 | `{ at_startup = true }` | The startup sequence |
 | `{ schedule = "<expression>" }` | DESIGN §4.2's forms. FEAT-0018 checks only that it's a non-empty string; FEAT-0023 parses it and reports errors at its line |
-| `{ after = "<id>" }` or `{ after = "<id>", outcome = "success" \| "failure" \| "any" }` | Another job's run ended; `outcome` defaults to `success`. The id must exist |
+| `{ after = "<id>" }` or `{ after = "<id>", outcome = "success" \| "failure" \| "any" }` | Another job's run ended; `outcome` defaults to `success`. The id must exist, and `after` can't close a loop (§4.2) |
 
 `realtime` (M2), `hotkey` (M4) and `on_event` (a later milestone) are refused
 with a message naming the milestone, never ignored.
@@ -124,6 +124,8 @@ an error at that field's line.
   - A brace pair holding a capital letter followed by capital letters, digits
     and `_` that isn't one of these five is an error (a misspelt token). Any other brace is just
     part of the name.
+  - There is no escape, so a folder literally named like a token (such as
+    `{ARCHIVE}`) can't be written in `jobs.toml`. That's an accepted limit.
   - The file keeps tokens as written; they're expanded when the job runs,
     with values the agent supplies.
 

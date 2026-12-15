@@ -57,7 +57,8 @@ pub struct Job {
     pub conditions: Conditions,
     pub depends_on: Vec<String>,
     pub catch_up: CatchUp,
-    pub retry: Option<RetryOverride>,
+    /// The job's own delay between retries; the counts are fixed (DESIGN §4.4).
+    pub retry_delay: Option<Duration>,
     pub notify_on_failure: bool,
     /// The line of the job's `[[job]]` table, for messages.
     pub line: usize,
@@ -98,12 +99,6 @@ pub enum CatchUp {
     #[default]
     Once,
     Skip,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RetryOverride {
-    pub attempts: Option<u32>,
-    pub delay: Option<Duration>,
 }
 
 /// What a run of the job does.
@@ -289,7 +284,6 @@ struct RawConditions {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRetry {
-    attempts: S<u32>,
     delay: S<String>,
 }
 
@@ -463,23 +457,9 @@ fn check_job(
             }
         }
     };
-    let retry = match &job.retry {
+    let retry_delay = match &job.retry {
         None => None,
-        Some(r) => {
-            let r = r.get_ref();
-            if let Some(a) = &r.attempts
-                && *a.get_ref() > 10
-            {
-                return Err(at.error(
-                    a.span(),
-                    format!("job '{id}': retry attempts must be 0 to 10"),
-                ));
-            }
-            Some(RetryOverride {
-                attempts: value(&r.attempts),
-                delay: check_duration(at, &r.delay)?,
-            })
-        }
+        Some(r) => check_duration(at, &r.get_ref().delay)?,
     };
 
     let work = match kind {
@@ -495,7 +475,7 @@ fn check_job(
         conditions,
         depends_on: job.depends_on.iter().map(|d| d.get_ref().clone()).collect(),
         catch_up: job.catch_up.unwrap_or_default(),
-        retry,
+        retry_delay,
         notify_on_failure: job.notify.as_ref().is_some_and(|n| n.get_ref().on_failure),
         line: at.line_column(spanned.span().start).0,
         work,
@@ -559,7 +539,9 @@ fn check_trigger(
         }
         return Ok(Trigger::Schedule(s.get_ref().clone()));
     }
-    let after = r.after.as_ref().expect("exactly one trigger key is set");
+    let Some(after) = &r.after else {
+        unreachable!("exactly one of the three trigger keys is set");
+    };
     let other = after.get_ref();
     if other == id {
         return Err(at.error(after.span(), format!("job '{id}' can't run after itself")));
@@ -674,12 +656,8 @@ fn check_mount(at: &At, job: &RawJob) -> Result<Work, JobsError> {
         ));
     };
     let action = value(&job.action).unwrap_or_default();
-    let required = |field: &S<String>, key: &str| -> Result<(), JobsError> {
-        if field.is_none() {
-            return Err(at.error(target.span(), format!("job '{id}': this mount needs {key}")));
-        }
-        Ok(())
-    };
+    let missing =
+        |key: &str| at.error(target.span(), format!("job '{id}': this mount needs {key}"));
     match target.get_ref() {
         RawTarget::Veracrypt => {
             only(
@@ -700,13 +678,19 @@ fn check_mount(at: &At, job: &RawJob) -> Result<Work, JobsError> {
                 ],
             )?;
             if action == MountAction::Mount {
-                required(&job.volume, "volume")?;
-                required(&job.vault_entry, "vault_entry")?;
+                if job.volume.is_none() {
+                    return Err(missing("volume"));
+                }
+                if job.vault_entry.is_none() {
+                    return Err(missing("vault_entry"));
+                }
             }
-            required(&job.letter, "letter")?;
+            let Some(letter) = &job.letter else {
+                return Err(missing("letter"));
+            };
             check_path(at, id, "volume", &job.volume)?;
             check_path(at, id, "veracrypt_path", &job.veracrypt_path)?;
-            let letter = check_letter(at, id, job.letter.as_ref().expect("checked above"))?;
+            let letter = check_letter(at, id, letter)?;
             Ok(Work::VeraCrypt(VeraCryptJob {
                 action,
                 volume: value(&job.volume),
@@ -726,8 +710,9 @@ fn check_mount(at: &At, job: &RawJob) -> Result<Work, JobsError> {
                 &fields,
                 &["target", "action", "path", "letter"],
             )?;
-            required(&job.path, "path")?;
-            let path = job.path.as_ref().expect("checked above");
+            let Some(path) = &job.path else {
+                return Err(missing("path"));
+            };
             if !path.get_ref().starts_with(r"\\") {
                 return Err(at.error(
                     path.span(),
@@ -845,8 +830,9 @@ fn check_script(at: &At, job: &RawJob) -> Result<Work, JobsError> {
     }))
 }
 
-/// A cycle in `depends_on` is an error naming every job in it, reported at
-/// the entry that closes it.
+/// A cycle through `depends_on` and `after` triggers is an error naming every
+/// job in it, reported at the entry that closes it. An `after` loop would
+/// re-run its jobs forever; a `depends_on` loop would never run.
 fn check_cycles(
     at: &At,
     jobs: &[Spanned<RawJob>],
@@ -868,16 +854,21 @@ fn check_cycles(
     ) -> Result<(), JobsError> {
         marks[i] = Mark::Open;
         stack.push(i);
-        for dep in &jobs[i].get_ref().depends_on {
-            let j = ids[dep.get_ref().as_str()];
+        let job = jobs[i].get_ref();
+        let afters = job
+            .triggers
+            .iter()
+            .filter_map(|t| t.get_ref().after.as_ref());
+        for dep in job.depends_on.iter().chain(afters) {
+            // Every id was checked to exist before this runs.
+            let Some(&j) = ids.get(dep.get_ref().as_str()) else {
+                continue;
+            };
             match marks[j] {
                 Mark::Done => {}
                 Mark::New => visit(at, jobs, ids, j, marks, stack)?,
                 Mark::Open => {
-                    let from = stack
-                        .iter()
-                        .position(|&k| k == j)
-                        .expect("open jobs are on the stack");
+                    let from = stack.iter().position(|&k| k == j).unwrap_or(0);
                     let mut names: Vec<&str> = stack[from..]
                         .iter()
                         .map(|&k| jobs[k].get_ref().id.get_ref().as_str())
@@ -885,7 +876,7 @@ fn check_cycles(
                     names.push(jobs[j].get_ref().id.get_ref());
                     return Err(at.error(
                         dep.span(),
-                        format!("depends_on makes a cycle: {}", names.join(" → ")),
+                        format!("depends_on and after make a cycle: {}", names.join(" → ")),
                     ));
                 }
             }
@@ -953,7 +944,7 @@ command = "echo hello"
 timeout = "0"
 depends_on = ["j-mount", "j-share"]
 conditions = { on_ac_power = true, idle_for = "5m" }
-retry = { attempts = 2, delay = "30s" }
+retry = { delay = "30s" }
 triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any" }]
 "#;
 
@@ -979,13 +970,7 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
         assert_eq!(s.success_codes, vec![0]);
         assert_eq!(jobs[2].depends_on, vec!["j-mount", "j-share"]);
         assert_eq!(jobs[2].conditions.idle_for, Some(Duration::from_secs(300)));
-        assert_eq!(
-            jobs[2].retry,
-            Some(RetryOverride {
-                attempts: Some(2),
-                delay: Some(Duration::from_secs(30))
-            })
-        );
+        assert_eq!(jobs[2].retry_delay, Some(Duration::from_secs(30)));
         assert_eq!(
             jobs[2].triggers[1],
             Trigger::After {
@@ -1046,6 +1031,17 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
             "{message}"
         );
         assert!(line > 0 && column > 0);
+    }
+
+    #[test]
+    fn an_after_loop_is_a_cycle() {
+        let text = THREE.replace(
+            "letter = \"T\"\nvault_entry = \"test-container\"\ntriggers = [{ at_startup = true }]",
+            "letter = \"T\"\nvault_entry = \"test-container\"\ntriggers = [{ after = \"j-script\", outcome = \"any\" }]",
+        );
+        let (_, _, message) = err(&text);
+        assert!(message.contains("make a cycle"), "{message}");
+        assert!(message.contains("j-mount"), "{message}");
     }
 
     #[test]

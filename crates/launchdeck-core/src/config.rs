@@ -163,6 +163,7 @@ mod tests {
         let message = err.to_string();
         assert!(message.contains(r"D:\x\config.toml"), "{message}");
         assert!(message.contains("line 3"), "{message}");
+        assert!(message.contains("column"), "{message}");
     }
 
     #[test]
