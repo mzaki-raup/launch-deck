@@ -10,15 +10,23 @@ continues from the last record in this file and is never reused. Use
 
 **Status** is `Proposed` until the owner approves it, `Accepted` once approved,
 `Implemented M<n>` once code lands against it, and `Superseded by ADR-0NN` when
-it is replaced — never silently edited. ADR-001–015 are **Proposed**: they
-restate decisions made in [DESIGN.md](DESIGN.md), and the M0 spikes may still
-change ADR-006, ADR-008, ADR-013 and ADR-014. ADR-016 and ADR-018–020 are
-**Accepted**: the owner answered the roadmap's open questions on 2026-12-13.
-ADR-017 is **Superseded** by ADR-020 because it misread the answer to Q2.
-ADR-021 is **Accepted** (the owner asked for the pipelines on 2026-12-14),
-except when publishing starts, which is open question 14.
-ADR-004, ADR-008 and ADR-014 carry dated amendments from those answers.
-ADR-001, ADR-012 and ADR-022 (the M0 dependencies and the tray API) were accepted by the owner on 2026-12-14.
+it is replaced — never silently edited. Every record is now **Accepted**
+except the two superseded ones:
+- ADR-001, ADR-012 and ADR-022 (the M0 dependencies and the tray API) were
+  accepted by the owner on 2026-12-14.
+- ADR-016 and ADR-018–019 came from the owner's answers to the roadmap's open
+  questions on 2026-12-13.
+- ADR-021 was accepted when the owner asked for the pipelines on 2026-12-14,
+  except when publishing starts, which is open question 14.
+- ADR-023 and ADR-024 (spikes 1 and 2) were accepted by the owner on
+  2026-12-14 and 2026-12-15.
+- ADR-025 to ADR-028 (spikes 3 to 6), and the remaining design records
+  (ADR-002 to ADR-011, ADR-013 to ADR-015), were accepted by the owner on
+  2026-12-15.
+
+ADR-017 is **Superseded** by ADR-020, because it misread the answer to Q2, and
+ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
+the owner's answers and the spikes.
 
 ---
 
