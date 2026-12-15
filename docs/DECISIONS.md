@@ -27,6 +27,7 @@ except the two superseded ones:
 ADR-017 is **Superseded** by ADR-020, because it misread the answer to Q2, and
 ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
+ADR-029 (M1's dependencies) is **Proposed**, waiting for the owner.
 
 ---
 
@@ -964,3 +965,58 @@ games, duplicated display).
 4. **`NIN_BALLOONTIMEOUT` within 0.5 s of `NIN_BALLOONSHOW` counts as
    suppressed** (Do not disturb or similar). That is logged in `app`, and
    the balloon is not repeated; the tray state carries the news instead.
+
+---
+
+## ADR-029 · M1's dependencies, and cron without chrono
+
+**Status:** Proposed (2026-12-15, FEAT-0017) · **Milestone:** M1
+
+**Context.** The rules ask for an ADR for every new dependency, and ADR-022
+covered M0's. M1 brings in the vault, run history and the scheduler, which
+need the crates DESIGN §2 already names, with one exception. §2 named
+`croner` for cron expressions, but `croner` 5 depends on `chrono`, and RustSec
+marks `chrono` unmaintained (RUSTSEC-2026-0543, all versions, no safe
+upgrade). That makes `cargo deny check` fail.
+
+**Decision.** Add these crates, each at its current major version, in the
+crates that need them:
+
+| Crate | Version | Licence | Where | Why |
+|---|---|---|---|---|
+| `argon2` | 0.6 | MIT OR Apache-2.0 | `launchdeck-vault` | Argon2id key derivation (ADR-005) |
+| `chacha20poly1305` | 0.11 | Apache-2.0 OR MIT | `launchdeck-vault` | XChaCha20-Poly1305 for the vault body (ADR-005) |
+| `getrandom` | 0.4 | MIT OR Apache-2.0 | `launchdeck-vault`, `launchdeck-platform-win` | Salts, nonces, the recovery key and the keyfile pipe's random name; already in the lock file through other crates |
+| `zeroize` (with `zeroize_derive`) | 1.9 | Apache-2.0 OR MIT | `launchdeck-vault`, `launchdeck-platform-win` | Key material in `Zeroizing` buffers, wiped on lock |
+| `secrecy` | 0.10 | Apache-2.0 OR MIT | `launchdeck-vault`, and crates that carry a secret | Secret types with no printable form |
+| `rusqlite` (`bundled`) | 0.44 | MIT (SQLite itself is public domain) | `launchdeck-core` | Run history in `state\launchdeck.db` (ADR-007), and later the sync state |
+| `jiff` | 1.1 | Unlicense OR MIT | `launchdeck-core` | Time zones, DST and calendar arithmetic for schedules; it reads Windows' own time zone |
+
+**Cron is parsed in `launchdeck-core`**, by a small parser of standard
+five-field expressions (lists, ranges, steps, month and day names) on top of
+`jiff`. `croner` is dropped from DESIGN §2.
+
+**Alternatives considered:**
+- `croner`, the original choice: pulls in `chrono` (see Context).
+- `cron` and `saffron`: also built on `chrono`.
+- `jiff-cron` 0.3: passes `cargo deny`, but it's built on `jiff` 0.2, so it
+  would bring a second copy of `jiff` beside 1.x.
+
+**Measured on 2026-12-15**, in a scratch project with the workspace's
+`deny.toml`, static CRT and release profile, calling each crate once:
+- `cargo deny check` passes (advisories, bans, licences, sources) once
+  `croner` is removed; with it, the advisory check fails.
+- Every licence is on `deny.toml`'s allow list.
+- The release exe is 2.6 MB with all of them linked, SQLite included,
+  against the 12 MB budget (DESIGN §15). It imports no `VCRUNTIME140`.
+- `jiff` found the machine's time zone from Windows.
+- The highest `rust-version` among them is 1.89 (`rusqlite`); the toolchain
+  is stable 1.100.
+
+**Consequences.**
+- RustCrypto crates stay at pinned major versions; swapping one needs an ADR
+  (rules/security.md).
+- The cron parser is our own code to test: DST gaps and overlaps, month
+  ends, and every field form.
+- Each crate is added in the item that first needs it, and `cargo deny check`
+  runs in the gate every time.

@@ -62,7 +62,7 @@
 | Hashing | `blake3` | SHA-256 | Fast content hash for change detection; SHA-256 only for update verification. |
 | File watching | `notify` (ReadDirectoryChangesW backend) with debouncing | raw `ReadDirectoryChangesW` | Handles buffer overflow and renames; **⚗ SPIKE** for SMB shares (§5.6). |
 | Globs and filters | `globset` | `glob` | Compiled include/exclude sets. |
-| Schedules | own schedule types plus `croner` for cron expressions | `cron`, `job_scheduler` | Simple types cover most needs; cron for the rest. No async. |
+| Schedules | own schedule types and an own five-field cron parser, both on `jiff` for time zones and DST (ADR-029) | `croner`, `cron`, `saffron` (all built on `chrono`, which RustSec marks unmaintained); `jiff-cron` (a second copy of `jiff`); `job_scheduler` | Simple types cover most needs; cron for the rest. No async. |
 | Logging | `tracing` + `tracing-subscriber`, with size-based rotation in `launchdeck-log` | `log` + `flexi_logger`; `tracing-appender` (rotates by time only) | Category files, per-job spans. |
 | Concurrency | `std::thread` + `crossbeam-channel` | `tokio` | No async runtime in the agent; `deny.toml` bans tokio (ADR-003). |
 | Update verification | `minisign-verify`, `sha2` | — | Verify-only, small. |

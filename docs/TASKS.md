@@ -373,16 +373,17 @@ Milestone M1 — job engine, vault, secure mounts, script macros, supervisor.
 Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-job-engine`, cut from `feat/m0-foundation`; nothing from M1 reaches `main` until M0 closes. Exit criteria: docs/ROADMAP.md → M1.
 
 ### FEAT-0017 · M1's new dependencies, in one ADR
-- **State:** Pending · **Spec:** docs/DECISIONS.md · ADR-022 (the M0 precedent) · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/DECISIONS.md · ADR-022 (the M0 precedent) · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0001
-- [ ] ADR-029 lists every new crate with version and licence: argon2, chacha20poly1305, secrecy, zeroize, rusqlite (bundled), and a cron and time-zone crate for DST
+- [x] ADR-029 lists every new crate with version and licence: argon2, chacha20poly1305, secrecy, zeroize, rusqlite (bundled), and a cron and time-zone crate for DST
 - [ ] The owner approves ADR-029 before any of them is added
 - [ ] `cargo deny check` stays green with them
 - [ ] Test: `cargo deny check` and `cargo tree -d` show no banned or duplicate crate
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — `--self-test` still passes, and the release exe stays under the 12 MB budget (DESIGN §15)
 - [ ] Docs: ADR-029 · DESIGN §2 table · CHANGELOG
+- **Notes:** ADR-029 drafted 2026-12-15 (Proposed): `croner` replaced by an own cron parser on `jiff`, because `croner` pulls in `chrono`, which RustSec marks unmaintained. Checked in a scratch project with the workspace's `deny.toml` and release profile: `cargo deny` passes, and the exe is 2.6 MB with all the crates linked. The other boxes wait for the owner's approval and for the crates to land in the items that use them.
 
 ### FEAT-0018 · The job model, `jobs.toml` loading and the dependency graph
 - **State:** Pending · **Spec:** docs/DESIGN.md §4, §10 · **Milestone:** M1
