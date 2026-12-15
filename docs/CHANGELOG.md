@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The remaining design ADRs (ADR-002 to ADR-005, ADR-007 to ADR-011, ADR-014, ADR-015) accepted by the owner; ADR-008 and ADR-014 gain dated amendments pointing at ADR-023, ADR-024 and ADR-027
 - ADR-006 (shares use the credential Windows saved) and ADR-013 (notifications as tray balloons) accepted by the owner
 - ADR-025 to ADR-028 (spikes 3–6) accepted by the owner
 - Ledger: the CI/CD checklist row and FEAT-0012's smoke-test and Gate boxes now match what CI runs

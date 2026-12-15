@@ -45,7 +45,7 @@ dependencies never repeat it.
 
 ## ADR-002 · One exe in three roles: supervisor, agent, settings
 
-**Status:** Proposed · **Milestone:** M1, M3
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1, M3
 
 **Context.** The agent must stay small and always on; the settings UI is heavy
 and rarely open; a crash must not leave containers half-mounted or the startup
@@ -62,7 +62,7 @@ Agent and settings talk over a named pipe (DESIGN §1, §3).
 
 ## ADR-003 · Threads and channels, no async runtime
 
-**Status:** Proposed · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1
 
 **Context.** The agent waits for timers, file events and child processes; it
 does little networking (only SMB through the file system, and the update check).
@@ -78,7 +78,7 @@ tokio; `deny.toml` bans it.
 
 ## ADR-004 · Portable: one data folder beside the exe, no fallback, static CRT
 
-**Status:** Proposed · **Milestone:** M0
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M0
 
 **Context.** The product runs from a USB stick or a copied folder.
 
@@ -101,7 +101,7 @@ refused. Paths on the exe's own drive are stored with `{LD_DRIVE}`.
 
 ## ADR-005 · Vault: Argon2id key derivation, XChaCha20-Poly1305, wrapped vault key
 
-**Status:** Proposed · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1
 
 **Context.** Container passwords must be stored so that a copy of the data
 folder reveals nothing without the master password.
@@ -144,7 +144,7 @@ saved credential fails with a message pointing at Credential Manager.
 
 ## ADR-007 · SQLite (`rusqlite`, bundled) for run history and sync state
 
-**Status:** Proposed · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1
 
 **Context.** Run history is queried by day, job and outcome (History page,
 daily digest); sync state is a large per-path table that must survive a crash
@@ -168,7 +168,7 @@ versioned with the data folder's `format`.
 
 ## ADR-008 · VeraCrypt driven through its command line
 
-**Status:** Proposed · **Milestone:** M1 (spikes 1–2 in M0)
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1 (spikes 1–2 in M0)
 
 **Context.** VeraCrypt has no stable library API for mounting on Windows.
 
@@ -182,6 +182,13 @@ checks that exe's file version and refuses TrueCrypt mode on a VeraCrypt
 without it. The settings page warns that an old VeraCrypt lacks later security
 fixes.
 
+*Amended 2026-12-15 (ADR-023, ADR-024):* mounts use the installed VeraCrypt,
+unelevated; a portable VeraCrypt prompts for UAC and is judged by the volume
+appearing, never by its exit code. A keyfile container gets its key over a
+one-time pipe; `/p` is used only for a container that keeps a password, and
+the consequence below applies only to those. TrueCrypt mode needs 1.25.9 or
+earlier (Q15).
+
 **Consequences.** The password is passed on the command line (`/p`) for the
 life of that process — measured in spike 2 and documented as a residual risk.
 Mount command lines are redacted in logs.
@@ -190,7 +197,7 @@ Mount command lines are redacted in logs.
 
 ## ADR-009 · The settings app in egui, in its own process
 
-**Status:** Proposed · **Milestone:** M3
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M3
 
 **Decision.** `egui`/`eframe` with `default-features = false` (a default font
 feature brought a non-allowed licence in a sibling project), only while the
@@ -204,7 +211,7 @@ not egui.
 
 ## ADR-010 · Sync: safety before cleverness; no CRDT or OT; delta later
 
-**Status:** Proposed · **Milestone:** M2, M4, M5
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M2, M4, M5
 
 **Context.** The idea lists Delta/rolling checksum, wholesale and timestamp
 sync, CRDT, OT, directionality and change detection.
@@ -224,7 +231,7 @@ a few extra checks per pass and are never bypassable.
 
 ## ADR-011 · Supervisor with heartbeat, backoff, startup journal and safe mode
 
-**Status:** Proposed · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M1
 
 **Decision.** As in the sibling projects: heartbeat every 5 s, restart backoff
 1/2/5/10/30 s, hang after 30 s, safe mode after 3 crashes in 2 min. New here:
@@ -265,7 +272,7 @@ gives balloon notifications.
 
 ## ADR-014 · Input macros are mouse-only
 
-**Status:** Proposed · **Milestone:** M4 (spike 5 in M0)
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M4 (spike 5 in M0)
 
 **Decision.** `WH_MOUSE_LL` for recording and `SendInput` for playback, on a
 dedicated input thread that exists only while recording or playing. No keyboard
@@ -275,6 +282,11 @@ hook in v1 (PROPOSAL §4).
 that the user types into the review table; there will never be a keyboard
 recorder or keyboard hook.
 
+*Amended 2026-12-15 (ADR-027):* the agent is per-monitor-aware v2. Playback
+checks the foreground window's integrity level before it starts and verifies
+each injected move with `GetCursorPos`, because UIPI drops input silently. The
+recorder ignores injected events.
+
 **Consequences.** Can't drive elevated windows (UIPI); the editor warns.
 Antivirus is less likely to flag a mouse-only hook than a keyboard one.
 
@@ -282,7 +294,7 @@ Antivirus is less likely to flag a mouse-only hook than a keyboard one.
 
 ## ADR-015 · Updates verified by SHA-256 and minisign, applied by the supervisor
 
-**Status:** Proposed · **Milestone:** M5
+**Status:** Accepted (owner, 2026-12-15) · **Milestone:** M5
 
 **Decision.** As in the sibling projects (DESIGN §16): only `keys/minisign.pub`
 is committed; the private key never enters the repository (`.gitignore`).
