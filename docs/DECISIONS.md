@@ -27,7 +27,7 @@ except the two superseded ones:
 ADR-017 is **Superseded** by ADR-020, because it misread the answer to Q2, and
 ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
-ADR-029 (M1's dependencies) is **Proposed**, waiting for the owner.
+ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
 
 ---
 
@@ -970,7 +970,7 @@ games, duplicated display).
 
 ## ADR-029 · M1's dependencies, and cron without chrono
 
-**Status:** Proposed (2026-12-15, FEAT-0017) · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-15; FEAT-0017) · **Milestone:** M1
 
 **Context.** The rules ask for an ADR for every new dependency, and ADR-022
 covered M0's. M1 brings in the vault, run history and the scheduler, which
