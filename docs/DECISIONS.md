@@ -578,6 +578,7 @@ signed installer, SHA-256 checked against the release; the driver is the
 | Wrong password | exit 1 in 10.6 s |
 | Dismount `/d <letter>` | exit 0 in 1.6 s, letter gone |
 | `/tc` (TrueCrypt mode) | **a modal "Error while parsing command line" dialog despite `/q /s`**; the process waits until someone clicks OK |
+| Portable 1.24-Update7 while 1.26.31 is installed (COEXIST check, the throwaway container) | **fails**: two modal dialogs, "An incompatible version of the VeraCrypt driver is currently running" and "Unable to connect to the VeraCrypt device driver"; exit 1 after ~50 s (the time until the owner closed them); no UAC prompt |
 
 A 1.24-format container (AES, SHA-512) mounted under 1.26.31 unchanged. Not
 checked: a cold start after a reboot (the driver starts at boot, so it should
@@ -587,7 +588,8 @@ be the same).
 - Launch Deck never passes `/tc` to a VeraCrypt without TrueCrypt mode: it
   would hang the run on a dialog. The version check (ADR-008 amendment) comes
   before the call, not after.
-- A portable VeraCrypt still works, with a UAC prompt for every mount and
+- **Installed VeraCrypt blocks every other version.** With 1.26.31 installed, the owner's portable 1.24 (their daily `.bat` mounts, some with `/tc`) no longer mounts at all. So "TrueCrypt through a portable older VeraCrypt" (ADR-008 amendment, Q3) can't coexist with installed 1.26. That is open question 15, for the owner.
+- A portable VeraCrypt still works when no other version is installed, with a UAC prompt for every mount and
   dismount and a meaningless exit code. The Mounts page says so and suggests
   installing VeraCrypt for unattended mounts. Launch Deck then judges the
   outcome only by the volume appearing.

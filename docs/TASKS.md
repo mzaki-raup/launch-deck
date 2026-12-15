@@ -213,7 +213,7 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Create a small test container with VeraCrypt (test password only, never a real one)
 - [x] Mount it with `VeraCrypt.exe /q /s /v ... /l ... /p ...` from a medium-integrity process; dismount with `/d`
 - [x] Record exit codes for success, wrong password, letter taken, already mounted
-- [x] If mounting needs admin rights: register an on-demand task with **Run with highest privileges** (one UAC prompt), start it from the unelevated process through the Task Scheduler API with no prompt, and mount from it; confirm the drive letter is visible in the user's unelevated Explorer; record what happens when the exe path no longer matches the task (ADR-020). *Changed by the owner on 2026-12-14 (ADR-023): the task was tried and dropped, and what was checked instead is installed VeraCrypt mounting unelevated with no prompt.*
+- [ ] If mounting needs admin rights: register an on-demand task with **Run with highest privileges** (one UAC prompt), start it from the unelevated process through the Task Scheduler API with no prompt, and mount from it; confirm the drive letter is visible in the user's unelevated Explorer; record what happens when the exe path no longer matches the task (ADR-020). *Dropped by the owner's decision on 2026-12-14 (ADR-023), so it stays unticked: the task was registered and run, but Explorer visibility, the exe-path mismatch and "no prompt after setup" were not checked. What was checked instead: installed VeraCrypt mounts unelevated with no prompt.*
 - [ ] Check whether VeraCrypt 1.26 mounts a TrueCrypt-format volume, and find the last VeraCrypt version with TrueCrypt mode (`/tc`) and how to read its version from the exe (ADR-008 amendment)
 - [x] Test: the behaviour table, recorded in the ADR
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
@@ -224,6 +224,7 @@ branch `feat/m0-foundation`, one commit per item.
   - Elevated, through a highest-privileges task: wrong password, taken letter and missing file gave exit 1, and "already mounted" gave 0.
   - The task box stays open: the owner saw "some" prompts while the task runs went by and couldn't place them, and the drive was checked from the unelevated shell, not Explorer. The task then turned out to be a silent elevation route, so the owner dropped it for **installed** VeraCrypt (1.26.31), and it was removed.
   - 2026-12-15: the owner installed 1.26.31. The table, repeated unelevated, gave 0 UAC prompts (counted by watching `consent.exe`) and real exit codes; ADR-023 is Accepted and ADR-020 Superseded.
+  - 2026-12-15: with 1.26.31 installed, the owner's portable 1.24 failed on the throwaway container ("An incompatible version of the VeraCrypt driver is currently running"). Their daily `.bat` mounts are affected; ROADMAP question 15 asks what to do. This check is why the TrueCrypt box stays open.
   - Open: the TrueCrypt box. 1.26 rejects `/tc` with a modal dialog. The exe version is read from `FileVersion` (1.24-Update7, 1.26.31). The owner uses `/tc` daily with 1.24, but with no TrueCrypt test volume and no 1.25.9 here, the exact cut-off isn't checked on this PC.
   - Gate run 2026-12-15 on this branch (the spike changed no code).
 
