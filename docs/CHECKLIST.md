@@ -40,7 +40,7 @@ Last updated: 2026-12-13
 | Spike: `/p` password exposure | In-Progress | FEAT-0007, ADR-024 (Accepted: a pipe keyfile, with `/p` only for volumes that keep a password): `/p` is readable for the whole run (1.5 s mount, 12.8 s wrong password); the pipe keyfile mounted with no secret on the command line. **Not made:** what VeraCrypt 1.26 offers (not installed) |
 | Spike: shares with saved credentials | In-Progress | FEAT-0008, ADR-025 (Proposed): NULL credentials connect through the saved domain credential (0.04 s), and the password is never readable; codes 1219 / 1326 / 67 recorded. **Not made:** "no credential" (it would make a failed logon on the owner's PC); the generic-credential fallback (not needed) |
 | Spike: `notify` on SMB | In-Progress | FEAT-0009, ADR-026 (Proposed): 1,000 of 1,000 events of every kind on the share, including changes made on the serving PC; after a ~30 s network drop the watcher went silent for good with no error, so share jobs keep the 5-minute verification scan and re-create the watcher. **Not made:** a drop on this PC's side, a NAS, buffer overflow |
-| Spike: mouse hook and `SendInput` | Pending | FEAT-0010 |
+| Spike: mouse hook and `SendInput` | In-Progress | FEAT-0010, ADR-027 (Proposed): exact at 100 % and 150 % as a per-monitor-aware v2 process (0 of 5 when DPI-unaware); an elevated foreground window silently drops all injected input, so playback verifies each move. **Not made:** a second monitor (negative coordinates) |
 | Spike: tray-balloon notifications | Pending | FEAT-0011 |
 | CI/CD workflows | In-Progress | FEAT-0012: written (ADR-021, docs/CI-CD.md); not yet run, the repositories don't exist |
 

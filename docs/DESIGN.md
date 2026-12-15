@@ -206,8 +206,9 @@ All of it lives in `launchdeck-platform-win` (§17).
 
 - Recording: `SetWindowsHookExW(WH_MOUSE_LL)` on the input thread, which runs its own message loop while recording. Mouse buttons and positions only — **no keyboard hook** (PROPOSAL §4).
 - Playback: `SendInput` with absolute coordinates normalised to the virtual desktop (`MOUSEEVENTF_VIRTUALDESK`), so multi-monitor and negative coordinates work.
-- **UIPI:** injected input does not reach windows of higher integrity (an elevated app). The editor checks the window under each recorded point and warns.
-- Coordinates are recorded in physical pixels with the monitor and its DPI; playback warns if the monitor layout changed since recording (§9.2).
+- **UIPI:** injected input does not reach windows of higher integrity (an elevated app). Spike 5 (ADR-027) found worse: while an elevated window is in the **foreground**, every injected event is dropped, even moves, and `SendInput` still reports success. So the editor checks the window under each recorded point, playback checks the foreground window before it starts, and after each injected move playback checks that `GetCursorPos` reached the point, failing the step as "input was blocked" if not. An unelevated process can read another window's integrity level (`TokenIntegrityLevel`), even an elevated one's.
+- **The agent is per-monitor-aware v2** (manifest or `SetProcessDpiAwarenessContext` before any window). Spike 5 replayed 5 of 5 points exactly at 100 % and 150 % that way, and 0 of 5 as a DPI-unaware process, whose hook sees physical pixels while everything else is scaled.
+- Coordinates are recorded in physical pixels with the monitor and its DPI; playback warns if the monitor layout (each monitor's rectangle and DPI) changed since recording (§9.2). The recorder ignores events flagged `LLMHF_INJECTED`.
 
 ### 5.5 Tray, notifications and session events
 

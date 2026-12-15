@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Spike 5 (FEAT-0010) recorded in ADR-027: mouse recording and playback are exact at 100 % and 150 % for a per-monitor-aware process, and an elevated foreground window silently drops injected input, so playback will verify each move
 - Filed FEAT-0016 (M3): import FreeFileSync batch jobs as Launch Deck sync jobs; the design gains `ignore_time_shift` for one-hour time shifts
 - Spike 4 (FEAT-0009) recorded in ADR-026: change notifications on a share are complete while connected but stop silently after a network drop, so real-time jobs on shares keep a verification scan and re-create their watcher
 - Spike 3 (FEAT-0008) recorded in ADR-025: a share connects through the credential Windows has saved, with Launch Deck never seeing the password; the error codes and two calling traps are recorded

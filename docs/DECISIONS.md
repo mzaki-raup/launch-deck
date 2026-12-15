@@ -830,3 +830,60 @@ agent restarts.
 Not checked: a drop on this PC's own network (it would cut this session);
 the other PC sleeping and waking; a share on a NAS rather than a Windows PC;
 bursts big enough to overflow the 64 KB SMB notification buffer.
+
+---
+
+## ADR-027 · Spike 5: per-monitor-aware recording and playback are exact; UIPI drops everything silently
+
+**Status:** Proposed (2026-12-15, FEAT-0010) · **Milestone:** M0 (spike 5), M4 · **Amends:** ADR-014
+
+**Context.** ADR-014 and DESIGN §5.4 record clicks with a `WH_MOUSE_LL`
+hook and replay them with `SendInput` (`MOUSEEVENTF_ABSOLUTE |
+MOUSEEVENTF_VIRTUALDESK`). Spike 5 checks the coordinates across scaling and
+what happens over an elevated window.
+
+**Setup** (2026-12-15, Windows 11 build 26300). A probe outside the
+workspace (`windows` 0.62):
+- The hook runs on its own named thread with its own message loop.
+- The probe's target window logs every click it receives in screen
+  coordinates.
+- Replay normalises points over the virtual desktop with rounding:
+  `(x - left) * 65535 / (width - 1)`.
+- One monitor. The owner switched monitors partway through: 3840 × 2160,
+  then 1920 × 1080.
+
+| Case | Result |
+|---|---|
+| Recording at 100 % and at 150 %: hook position vs the position the window received | **identical for every click** (5 of 5 at each scale) |
+| Replay as a per-monitor-aware v2 process, 1920 × 1080 at 100 % | 5 of 5 exact (hook, window and cursor) |
+| The same at 150 % | 5 of 5 exact |
+| Replay as a **DPI-unaware** process at 150 % | **0 of 5**. The hook gets physical pixels while the cursor and windows use scaled pixels (1280 × 720), so points land 1.5× off and are clamped |
+| Replayed clicks seen by the hook | always flagged `LLMHF_INJECTED`, so a recorder can ignore its own playback |
+| The monitor changed between recording and playback | points recorded on the old layout landed off-target or off-screen. The layout check before playback (§9.2) is needed, and it must compare resolution and DPI as well as the monitor count |
+| Reading the integrity level of the window under a point (`OpenProcess` with limited query, then `OpenProcessToken` and `TokenIntegrityLevel`), from an unelevated process | works, even for an elevated Task Manager: high (`0x3000`) |
+| Control: an injected click on an unelevated window's title bar | delivered; that window came to the front |
+| **An elevated window in the foreground** (Task Manager) | **every injected event is dropped**, even a move to a point over an unelevated window. `SendInput` still returns full success, the cursor doesn't move, and the hook sees nothing |
+
+**Not checked:** a second monitor left of the primary (negative
+coordinates); only one display was connected at a time.
+
+**Decision (Proposed).**
+1. **The agent is per-monitor-aware v2** from its first line, through the
+   exe's manifest or `SetProcessDpiAwarenessContext` before any window
+   exists. All recorded coordinates are physical pixels of the virtual
+   desktop.
+2. **Playback verifies itself.** After each injected move, `GetCursorPos`
+   must equal the target point. If it doesn't, the step fails with "input
+   was blocked". The usual cause is an elevated window in front, or the
+   user moving the mouse, and both stop playback. `SendInput`'s return value
+   is never trusted on its own.
+3. **The editor and the player check integrity.** The window under each
+   recorded point, and the foreground window before playback starts, are
+   checked for a higher integrity level. Either one gets the UIPI warning
+   (§5.4).
+4. **The recorder ignores events flagged `LLMHF_INJECTED`.**
+5. **The layout check covers each monitor's rectangle and DPI**, not just
+   the count.
+6. **Tooling that sends real input** (spikes, tests, the Pick and Test
+   buttons) clicks only after confirming that the window under the point is
+   the intended one.

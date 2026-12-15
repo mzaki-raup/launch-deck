@@ -107,6 +107,9 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Input Macros
+- **`SendInput` reports success for input UIPI dropped.** While an elevated window is in the foreground, every injected event is discarded, moves included, and the return value still counts them all. Verify with `GetCursorPos` after each move (FEAT-0010, ADR-027).
+- **A DPI-unaware process gets the hook's points in physical pixels but works in scaled pixels everywhere else.** At 150 % its replay misses by 1.5× and is clamped to the scaled screen. The agent must be per-monitor-aware v2 before any window exists (FEAT-0010).
+- **Replaying real input without checking the window under the point clicks whatever is there.** A spike replay hit the Claude app window behind its probe, because the recording included a title-bar drag. Anything that injects input confirms `WindowFromPoint` first (FEAT-0010).
 - Nothing recorded yet.
 
 ## Logging

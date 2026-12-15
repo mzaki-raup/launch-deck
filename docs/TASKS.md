@@ -286,16 +286,24 @@ branch `feat/m0-foundation`, one commit per item.
   - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0010 · Spike: mouse hook and `SendInput` across DPI, monitors and elevation
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.4, §5.6 (spike 5) · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.4, §5.6 (spike 5) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
-- [ ] `WH_MOUSE_LL` on a dedicated thread with its own message loop; record clicks with position, monitor and DPI
+- [x] `WH_MOUSE_LL` on a dedicated thread with its own message loop; record clicks with position, monitor and DPI
 - [ ] Replay with `SendInput` (`MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`) at 100 % and 150 %, and on a second monitor left of the primary (negative coordinates)
-- [ ] Replay against an elevated window and record what UIPI does
-- [ ] Test: recorded vs replayed coordinates, recorded in the ADR
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: by hand, on screen
-- [ ] Docs: ADR in DECISIONS (amends ADR-014) · DESIGN §5.4 · CHANGELOG · CHECKLIST
-- **Notes:** A second monitor may not be available; record that check as not made rather than skipping it silently.
+- [x] Replay against an elevated window and record what UIPI does
+- [x] Test: recorded vs replayed coordinates, recorded in the ADR
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: by hand, on screen
+- [x] Docs: ADR in DECISIONS (amends ADR-014) · DESIGN §5.4 · CHANGELOG · CHECKLIST
+- **Notes:** spike-5 run of 2026-12-15 with a probe outside the workspace, recorded in ADR-027 (Proposed):
+  - Recording: the hook and the window agreed on every click at 100 % and 150 %.
+  - Replay as a per-monitor-aware v2 process: 5 of 5 exact at both scales. As a DPI-unaware process at 150 %: 0 of 5.
+  - UIPI: with elevated Task Manager in front, every injected event was dropped (even a move), `SendInput` still returned success, and the hook saw nothing. Reading the integrity level of the window under a point works unelevated.
+  - The replay box stays open: 100 % and 150 % were done, but the second-monitor (negative coordinates) case wasn't, because only one display was connected at a time.
+  - The owner switched monitors mid-run (3840 × 2160 to 1920 × 1080); runs from before the switch were discarded, apart from the lesson they gave.
+  - The first unguarded replay sent four clicks to the Claude app window behind the probe. The probe then got a guard, and the lesson is in GOTCHAS.
+  - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0011 · Spike: tray-balloon notifications without an AppUserModelID
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.5, §5.6 (spike 6) · **Milestone:** M0
