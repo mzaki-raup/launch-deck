@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Spike 1 (FEAT-0006) closed by the owner; mounting a real TrueCrypt volume with `/tc` is deferred to FEAT-0015 (M1)
 - Decided: TrueCrypt volumes work through installed VeraCrypt 1.25.9; only one VeraCrypt version can run on a PC, and the version is read from the exe's numeric version fields (ROADMAP question 15, ADR-023)
 - Changed: mounts use installed VeraCrypt, which mounts unelevated with no prompt (but blocks any other VeraCrypt version on the PC: ROADMAP question 15); the elevated mount-helper task (ADR-020) is dropped as a silent elevation route, so the HKCU `Run` value is again the only write outside the data folder (ADR-023, FEAT-0006)
 - Spike 1 (FEAT-0006) recorded in ADR-023: portable VeraCrypt needs admin for every mount and its unelevated exit code is always 0; the owner chose installed VeraCrypt over the helper task (ADR-020), pending a no-prompt check

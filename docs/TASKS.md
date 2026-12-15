@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0015
+Features : FEAT-0016
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -207,7 +207,7 @@ branch `feat/m0-foundation`, one commit per item.
 - **Notes:** Open boxes: (1) the dead-icon removal is written but never ran for real: on this PC (build 26300) Explorer had already dropped a killed run's icon within 0.7 s, so there was nothing to remove; it needs a Windows build where ghost icons persist (Windows 10). (2) Session broadcasts were seen (Win+L logged "session locked" and "session unlocked"), but sleep and resume were not exercised, since that means putting the owner's PC to sleep. App check, release build on a scratch `--data-dir`: the owner checked the tooltip, the menu, Pause All (tick and "(paused)" tooltip), Open Settings and Exit by hand, and the log recorded each; a second launch exited 0 with one process left and the first logging the handover; idle for 60 s: 2.20 MB private, 11.83 MB working set, 0.0 ms CPU, 3 threads (measured with `Get-Process`, not by eye in Task Manager). Dead icon: after `Stop-Process -Force`, Explorer on this PC (build 26300) had already dropped the icon within 0.7 s (`NIM_MODIFY` from another process failed on it, while the same call succeeds on a live icon), so the next start found nothing to remove; the clean-up still runs, and the old icon was gone. The single-instance test uses its own mutex name, so it never collides with a running app. Tests never run the agent, which owns a window.
 
 ### FEAT-0006 · Spike: VeraCrypt mount and dismount from a non-elevated process
-- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0
+- **State:** Completed · **Spec:** docs/DESIGN.md §5.3, §5.6 (spike 1) · **Milestone:** M0
 - **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
 - [x] Create a small test container with VeraCrypt (test password only, never a real one)
@@ -226,7 +226,8 @@ branch `feat/m0-foundation`, one commit per item.
   - 2026-12-15: the owner installed 1.26.31. The table, repeated unelevated, gave 0 UAC prompts (counted by watching `consent.exe`) and real exit codes; ADR-023 is Accepted and ADR-020 Superseded.
   - 2026-12-15: with 1.26.31 installed, the owner's portable 1.24 failed on the throwaway container ("An incompatible version of the VeraCrypt driver is currently running"). Their daily `.bat` mounts are affected; ROADMAP question 15 asks what to do. This check is why the TrueCrypt box stays open.
   - Question 15 answered (owner, 2026-12-15): install 1.25.9. The owner swapped 1.26.31 for 1.25.9 (signatures checked). The table repeated with it gave 0 prompts, the same exit codes, and `/tc` accepted without a dialog. The version is read from `VS_FIXEDFILEINFO` (1.25.9.0; the string is only `1.25`).
-  - Open: the TrueCrypt box, for one check: a real TrueCrypt-format volume mounted with `/tc` under 1.25.9 (no throwaway TrueCrypt volume here). 1.26 rejects `/tc` with a modal dialog. The exe version is read from `FileVersion` (1.24-Update7, 1.26.31). The owner uses `/tc` daily with 1.24, but with no TrueCrypt test volume and no 1.25.9 here, the exact cut-off isn't checked on this PC.
+  - **Closed by the owner on 2026-12-15 with two boxes open**, which stay unticked: the helper-task box (dropped, ADR-023) and the TrueCrypt box. The owner deferred the TrueCrypt check ("defer the /tc") to FEAT-0015. What *was* measured: 1.26 rejects `/tc` with a modal dialog, and 1.25.9 accepts it.
+  - Deferred, the TrueCrypt box, for one check: a real TrueCrypt-format volume mounted with `/tc` under 1.25.9 (no throwaway TrueCrypt volume here). 1.26 rejects `/tc` with a modal dialog. The exe version is read from `FileVersion` (1.24-Update7, 1.26.31). The owner uses `/tc` daily with 1.24, but with no TrueCrypt test volume and no 1.25.9 here, the exact cut-off isn't checked on this PC.
   - Gate run 2026-12-15 on this branch (the spike changed no code).
 
 ### FEAT-0007 · Spike: how exposed is VeraCrypt's `/p` password
@@ -338,5 +339,16 @@ branch `feat/m0-foundation`, one commit per item.
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: a release from each forge verifies with the check on
 - [ ] Docs: DESIGN §16 · docs/CI-CD.md · CHANGELOG
+
+### FEAT-0015 · Check: a real TrueCrypt volume mounts with `/tc` under installed VeraCrypt 1.25.9
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.3 · ADR-023 · **Milestone:** M1
+- **Depends on:** FEAT-0006
+- [ ] A TrueCrypt-format volume mounts unelevated through installed 1.25.9 with `/tc /q /s`, with no UAC prompt; record its exit code and time
+- [ ] The same volume without `/tc` fails (exit 1), so a job that forgets `truecrypt = true` gets a clear error
+- [ ] Test: the result, recorded in ADR-023
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: by hand, on a throwaway TrueCrypt volume, or on one of the owner's volumes mounted by the owner
+- [ ] Docs: ADR-023 · DESIGN §5.3 · CHANGELOG · CHECKLIST
+- **Notes:** Deferred from FEAT-0006 by the owner on 2026-12-15. VeraCrypt can't create TrueCrypt-format volumes, so a test volume needs TrueCrypt itself, or the check is made by the owner on a real volume. Only `/tc` acceptance (1.25.9) and its rejection (1.26) were measured in M0.
 
 Milestones M1–M5 are filed with `/milestone M<n> start` when they begin.
