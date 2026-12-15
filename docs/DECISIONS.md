@@ -887,3 +887,60 @@ coordinates); only one display was connected at a time.
 6. **Tooling that sends real input** (spikes, tests, the Pick and Test
    buttons) clicks only after confirming that the window under the point is
    the intended one.
+
+---
+
+## ADR-028 · Spike 6: tray balloons show as toasts on Windows 11; only a click on the toast reaches the app
+
+**Status:** Proposed (2026-12-15, FEAT-0011); confirms ADR-013 · **Milestone:** M0 (spike 6), M1 · **Amends:** ADR-013
+
+**Context.** ADR-013 sends notifications as tray balloons (`NIF_INFO`), with
+no AppUserModelID registered by Launch Deck. Spike 6 checks how that looks
+and behaves.
+
+**Setup** (2026-12-15, Windows 11 build 26300). A probe outside the
+workspace:
+- an icon (`NOTIFYICON_VERSION_4`) owned by a hidden top-level tool window,
+  as in the real tray
+- one balloon with the app icon as its large icon (`NIIF_USER |
+  NIIF_LARGE_ICON`)
+- every callback logged
+- the owner watched and clicked
+
+| Run | Callbacks | What the owner saw |
+|---|---|---|
+| First balloon ever from this exe (message-only window) | shown, then closed **0.1 s** later | nothing; not in the notification centre |
+| Top-level tool window | shown; timed out after **6.5 s** | a toast with the app icon; listed in the notification centre |
+| Clicked the toast while it was up | `NIN_BALLOONUSERCLICK` 1.8 s after showing | the click reached the app |
+| Clicked the entry in the notification centre, after the toast had gone | **nothing** reached the app, though it was still running | the entry closed |
+| Do not disturb on | shown, then closed **0.1 s** later | nothing; not in the notification centre |
+| Message-only window, Do not disturb off | shown; clicked after 3.8 s | a toast; the click reached the app |
+| The exe copied to another folder, first balloon | shown; not dropped | a toast |
+
+- **Windows writes a key, not Launch Deck.** On an exe's first balloon,
+  Windows creates `HKCU\...\Notifications\Settings\NotifyIconGeneratedAumid_<hash>`,
+  holding only a timestamp. The hash follows the exe's path, so a moved
+  portable copy gets a new key. This machine already had 26 such keys from
+  other tray apps. Launch Deck writes nothing itself, so ADR-004 stands.
+- **The first run's instant close happened once** and wasn't reproduced:
+  the moved exe's first balloon showed normally, and so did a later
+  message-only one. Its cause isn't isolated. It looks the same as the Do
+  not disturb case.
+
+**Not checked:** Windows 10 22H2 (no machine or VM here; ADR-019 supports
+it), Focus sessions, and the "automatic do not disturb" rules (full screen,
+games, duplicated display).
+
+**Decision (Proposed).**
+1. Keep tray balloons, with no AUMID and no registry write of Launch
+   Deck's own.
+2. Register `NOTIFYICON_VERSION_4`. A click on the toast
+   (`NIN_BALLOONUSERCLICK`) opens the page the notification is about.
+3. **A click in the notification centre never reaches the app.** So
+   nothing may exist only in a notification:
+   - the tray icon keeps its "error since you last looked" state until the
+     user opens Settings
+   - the digest stays on the History page
+4. **`NIN_BALLOONTIMEOUT` within 0.5 s of `NIN_BALLOONSHOW` counts as
+   suppressed** (Do not disturb or similar). That is logged in `app`, and
+   the balloon is not repeated; the tray state carries the news instead.

@@ -213,7 +213,12 @@ All of it lives in `launchdeck-platform-win` (§17).
 ### 5.5 Tray, notifications and session events
 
 - Tray icon with state: idle, running, error since last look, vault locked, safe mode.
-- **Notifications** use the tray icon's balloon (`NIF_INFO`), which Windows 10/11 shows as a toast without registering an AppUserModelID — registering one would be a registry write outside the data folder. Clicking it opens the relevant page of Settings.
+- **Notifications** use the tray icon's balloon (`NIF_INFO`), which Windows 10/11 shows as a toast without registering an AppUserModelID — registering one would be a registry write outside the data folder. Clicking it opens the relevant page of Settings. **✔ Spike 6 (ADR-028), Windows 11:**
+  - The toast shows with the app icon for about 6.5 s and stays in the notification centre.
+  - A click on the toast reaches the agent (`NIN_BALLOONUSERCLICK`, which needs `NOTIFYICON_VERSION_4`). A click on the entry in the notification centre **never does**, so the tray state and the History page always carry the same news.
+  - Under Do not disturb the balloon is closed within 0.1 s of showing and isn't kept. The agent treats a timeout within 0.5 s as suppressed and logs it.
+  - Windows itself keeps a `NotifyIconGeneratedAumid_<hash>` key per exe path; Launch Deck writes nothing.
+  - Windows 10 isn't checked yet.
 - Session events (`WTSRegisterSessionNotification`, `WM_POWERBROADCAST`) on a hidden top-level window on the UI thread — not a message-only window, which never receives broadcasts.
 - That window (class `LaunchDeckAgentWindow`, `WS_POPUP`, never shown) owns the icon as id 1. Its handle is written to `state\tray-window.txt` and deleted on a clean exit; the next start removes the icon of a handle that is no longer a window. A second launch finds the window by its class and posts it a hand-over message, which opens Settings. The icon is re-added when Explorer restarts (`TaskbarCreated`). Menu: **Open Settings**, **Pause All** (ticked while paused; the tooltip adds "(paused)"), **Exit**; a double-click opens Settings. The icon is the exe's own (resource id 1, from `assets/icon/LaunchDeck.ico`), loaded at the small-icon size for the DPI, so the tray gets the 16, 20, 24 or 32 px image; the state icons arrive with M3.
 - **Icon assets** live in `assets/icon/`: `launchdeck.png` (the 512 px source), `LaunchDeck.ico` (16–256 px), `launchdeck-128.png` (the README) and `LaunchDeck.res`, the compiled resource that `apps/launchdeck/build.rs` links into the exe on Windows MSVC targets. `scripts/make-icons.py` rebuilds them all from the source (Pillow, plus `rc.exe` from the Windows SDK); the `.res` is committed so a build needs no resource compiler.

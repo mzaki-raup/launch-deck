@@ -306,15 +306,24 @@ branch `feat/m0-foundation`, one commit per item.
   - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0011 · Spike: tray-balloon notifications without an AppUserModelID
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.5, §5.6 (spike 6) · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.5, §5.6 (spike 6) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0005
-- [ ] `Shell_NotifyIcon` with `NIF_INFO` from the portable exe with no AUMID registered
-- [ ] Check it shows as a toast, lands in the notification centre, and that a click reaches the agent
-- [ ] Check behaviour under Focus Assist / Do Not Disturb
-- [ ] Test: what showed on which Windows build, recorded in the ADR
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] `Shell_NotifyIcon` with `NIF_INFO` from the portable exe with no AUMID registered
+- [x] Check it shows as a toast, lands in the notification centre, and that a click reaches the agent
+- [x] Check behaviour under Focus Assist / Do Not Disturb
+- [x] Test: what showed on which Windows build, recorded in the ADR
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: by hand on Windows 11 and on Windows 10 22H2 (both supported, ADR-019; if no Windows 10 machine or VM is available, record that check as not made)
-- [ ] Docs: ADR in DECISIONS (amends ADR-013) · DESIGN §5.5 · CHANGELOG · CHECKLIST
+- [x] Docs: ADR in DECISIONS (amends ADR-013) · DESIGN §5.5 · CHANGELOG · CHECKLIST
+- **Notes:** spike-6 run of 2026-12-15 on Windows 11 build 26300, with the owner watching, recorded in ADR-028 (Proposed):
+  - The toast showed with the app icon for ~6.5 s and stayed in the notification centre.
+  - A click on the toast reached the probe. A click on the notification-centre entry did not.
+  - Under Do not disturb the balloon was closed within 0.1 s and not kept.
+  - Windows created a `NotifyIconGeneratedAumid_<hash>` key per exe path by itself.
+  - The App box stays open: Windows 10 22H2 wasn't checked (no machine or VM here), at the owner's choice to test on Windows 11 only.
+  - The very first balloon was dropped at once with Do not disturb off. It wasn't reproduced and its cause isn't isolated.
+  - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0012 · CI/CD on Forgejo and the GitHub mirror
 - **State:** In-Progress · **Spec:** docs/CI-CD.md · ADR-021 · **Milestone:** M0

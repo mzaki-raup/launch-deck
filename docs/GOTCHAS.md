@@ -73,6 +73,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
 
 ## Tray, Startup and Supervisor
+- **A click in the notification centre never reaches a tray app.** Only a click on the toast while it's up sends `NIN_BALLOONUSERCLICK` (with `NOTIFYICON_VERSION_4`). Never put news only in a notification (FEAT-0011, ADR-028).
+- **A suppressed balloon still reports `NIN_BALLOONSHOW`.** Under Do not disturb, `NIN_BALLOONTIMEOUT` follows within 0.1 s; treat a timeout within 0.5 s as "not seen" (FEAT-0011).
 - **A tray GUID is tied to the exe's path, which a portable app does not keep.** Windows refuses the GUID from a moved exe. Record the icon's window instead and delete that window's icons on the next start, checking `IsWindow` first.
 - **Broadcast messages never reach a message-only window.** `WM_TIMECHANGE`, `WM_POWERBROADCAST` and `WM_SETTINGCHANGE` go to top-level windows; an `HWND_MESSAGE` window waits for ever without an error. Use a hidden zero-sized `WS_POPUP` top-level window for system events — the scheduler's re-plan after resume depends on it.
 - **A Rust exe is a console program unless it says otherwise.** Set `#![windows_subsystem = "windows"]` for release builds only, attach to the parent console for `--version`/`--help`/`--self-test`, and show startup failures in a message box when there is no console.
