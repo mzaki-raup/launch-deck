@@ -717,7 +717,7 @@ in, and changes nothing for the volumes they don't touch.
 
 ## ADR-025 · Spike 3: a NULL-credential connection picks up the saved credential
 
-**Status:** Proposed (2026-12-15, FEAT-0008); confirms ADR-006 without changing it · **Milestone:** M0 (spike 3), M1 · **Amends:** ADR-006
+**Status:** Accepted (owner, 2026-12-15; FEAT-0008); confirms ADR-006 without changing it · **Milestone:** M0 (spike 3), M1 · **Amends:** ADR-006
 
 **Context.** ADR-006 has Windows apply the credential the user saved in
 Credential Manager, by calling `WNetAddConnection2W` with `NULL` user and
@@ -773,7 +773,7 @@ unelevated, always with `CONNECT_TEMPORARY` and never a persistent mapping.
 
 ## ADR-026 · Spike 4: SMB change notifications are complete while connected, and die silently after a network drop
 
-**Status:** Proposed (2026-12-15, FEAT-0009) · **Milestone:** M0 (spike 4), M2
+**Status:** Accepted (owner, 2026-12-15; FEAT-0009) · **Milestone:** M0 (spike 4), M2
 
 **Context.** DESIGN §8.6 watches a real-time job's source with `notify`. On a
 UNC path it adds a periodic verification scan until spike 4 shows whether
@@ -812,7 +812,7 @@ nothing.** `notify` reports no error, no rescan, and the channel stays open.
 A real-time job whose source is a share would silently stop syncing until the
 agent restarts.
 
-**Decision (Proposed).**
+**Decision.**
 1. **Keep the periodic verification scan** for every real-time job whose
    watched side is a UNC path: metadata only, default every 5 minutes, as in
    DESIGN §8.6. It is the only check that catches a dead watcher. The label
@@ -835,7 +835,7 @@ bursts big enough to overflow the 64 KB SMB notification buffer.
 
 ## ADR-027 · Spike 5: per-monitor-aware recording and playback are exact; UIPI drops everything silently
 
-**Status:** Proposed (2026-12-15, FEAT-0010) · **Milestone:** M0 (spike 5), M4 · **Amends:** ADR-014
+**Status:** Accepted (owner, 2026-12-15; FEAT-0010) · **Milestone:** M0 (spike 5), M4 · **Amends:** ADR-014
 
 **Context.** ADR-014 and DESIGN §5.4 record clicks with a `WH_MOUSE_LL`
 hook and replay them with `SendInput` (`MOUSEEVENTF_ABSOLUTE |
@@ -867,7 +867,7 @@ workspace (`windows` 0.62):
 **Not checked:** a second monitor left of the primary (negative
 coordinates); only one display was connected at a time.
 
-**Decision (Proposed).**
+**Decision.**
 1. **The agent is per-monitor-aware v2** from its first line, through the
    exe's manifest or `SetProcessDpiAwarenessContext` before any window
    exists. All recorded coordinates are physical pixels of the virtual
@@ -892,7 +892,7 @@ coordinates); only one display was connected at a time.
 
 ## ADR-028 · Spike 6: tray balloons show as toasts on Windows 11; only a click on the toast reaches the app
 
-**Status:** Proposed (2026-12-15, FEAT-0011); confirms ADR-013 · **Milestone:** M0 (spike 6), M1 · **Amends:** ADR-013
+**Status:** Accepted (owner, 2026-12-15; FEAT-0011); confirms ADR-013 · **Milestone:** M0 (spike 6), M1 · **Amends:** ADR-013
 
 **Context.** ADR-013 sends notifications as tray balloons (`NIF_INFO`), with
 no AppUserModelID registered by Launch Deck. Spike 6 checks how that looks
@@ -931,7 +931,7 @@ workspace:
 it), Focus sessions, and the "automatic do not disturb" rules (full screen,
 games, duplicated display).
 
-**Decision (Proposed).**
+**Decision.**
 1. Keep tray balloons, with no AUMID and no registry write of Launch
    Deck's own.
 2. Register `NOTIFYICON_VERSION_4`. A click on the toast

@@ -277,7 +277,7 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [x] App: the run by hand
 - [x] Docs: ADR in DECISIONS · DESIGN §8.6 · CHANGELOG · CHECKLIST
-- **Notes:** spike-4 run of 2026-12-15, recorded in ADR-026 (Proposed):
+- **Notes:** spike-4 run of 2026-12-15, recorded in ADR-026 (Accepted by the owner 2026-12-15):
   - Setup: `notify` 8.2.2, outside the workspace, on the owner's share on another PC.
   - 1,000 of 1,000 events for every kind, from a local folder, through SMB from this PC, and on the serving PC itself; no errors or rescans.
   - After the serving PC's network was off for ~30 s, the watcher received nothing ever again (0 of 112 later changes over two runs) and reported no error.
@@ -296,7 +296,7 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [x] App: by hand, on screen
 - [x] Docs: ADR in DECISIONS (amends ADR-014) · DESIGN §5.4 · CHANGELOG · CHECKLIST
-- **Notes:** spike-5 run of 2026-12-15 with a probe outside the workspace, recorded in ADR-027 (Proposed):
+- **Notes:** spike-5 run of 2026-12-15 with a probe outside the workspace, recorded in ADR-027 (Accepted by the owner 2026-12-15):
   - Recording: the hook and the window agreed on every click at 100 % and 150 %.
   - Replay as a per-monitor-aware v2 process: 5 of 5 exact at both scales. As a DPI-unaware process at 150 %: 0 of 5.
   - UIPI: with elevated Task Manager in front, every injected event was dropped (even a move), `SendInput` still returned success, and the hook saw nothing. Reading the integrity level of the window under a point works unelevated.
@@ -316,7 +316,7 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: by hand on Windows 11 and on Windows 10 22H2 (both supported, ADR-019; if no Windows 10 machine or VM is available, record that check as not made)
 - [x] Docs: ADR in DECISIONS (amends ADR-013) · DESIGN §5.5 · CHANGELOG · CHECKLIST
-- **Notes:** spike-6 run of 2026-12-15 on Windows 11 build 26300, with the owner watching, recorded in ADR-028 (Proposed):
+- **Notes:** spike-6 run of 2026-12-15 on Windows 11 build 26300, with the owner watching, recorded in ADR-028 (Accepted by the owner 2026-12-15):
   - The toast showed with the app icon for ~6.5 s and stayed in the notification centre.
   - A click on the toast reached the probe. A click on the notification-centre entry did not.
   - Under Do not disturb the balloon was closed within 0.1 s and not kept.
