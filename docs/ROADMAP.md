@@ -51,6 +51,7 @@
 - [ ] Script macro editor with Test run and live output.
 - [ ] History and Logs pages; Startup & Recovery; Notifications.
 - [ ] Confirmations for every destructive action.
+- [ ] Import from FreeFileSync: `.ffs_batch` files become sync jobs, reviewed and disabled (FEAT-0016).
 
 ### M4 — Two-way sync, input macros, keep-awake (≈ 3–4 weeks)
 - [ ] Two-way sync with the state DB, conflict detection and every conflict policy; conflicts page.

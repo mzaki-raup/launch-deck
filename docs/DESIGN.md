@@ -309,7 +309,7 @@ Two-way is limited to **one source and one target** per job; one-to-many is offe
 
 Three levels, chosen per job (`detect = "metadata" | "metadata+hash" | "hash"`):
 
-1. **Metadata** — size and last-write time (with a 2 s tolerance for FAT/exFAT and some NAS file systems). Fast; the default.
+1. **Metadata** — size and last-write time (with a 2 s tolerance for FAT/exFAT and some NAS file systems). Fast; the default. With `ignore_time_shift = true`, a time that differs by exactly one hour (±2 s) also counts as unchanged, for daylight-saving shifts on FAT and some NAS file systems.
 2. **Metadata, then hash** — when size matches but time differs (or the reverse), hash both with BLAKE3 before copying. Avoids recopying files a tool merely touched.
 3. **Hash always** — for paranoid jobs; costs a full read of both sides.
 
@@ -642,6 +642,8 @@ No secret ever reaches a log: vault values are `secrecy` types; mount command li
 | Updates (M5) | Tampered download | SHA-256 + minisign verified before the supervisor swaps the exe |
 
 **Settings export/import:** `.ldpack` (zip) with `config.toml`, `jobs.toml`, `macros\` and optionally `vault.ldv` (still encrypted, only with the user's explicit tick). Import shows the full job list with commands and paths, imports everything **disabled**, and rejects zip-slip paths.
+
+**Import from FreeFileSync** (FEAT-0016): `.ffs_batch` files become sync jobs. Batch files with the same source and filters are grouped into one job with several targets. Recycle Bin and permanent deletion both become versions. Anything that can't be mapped is listed rather than dropped, and the jobs go through the same review as an `.ldpack`, all disabled.
 
 ---
 

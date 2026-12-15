@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Filed FEAT-0016 (M3): import FreeFileSync batch jobs as Launch Deck sync jobs; the design gains `ignore_time_shift` for one-hour time shifts
 - Spike 4 (FEAT-0009) recorded in ADR-026: change notifications on a share are complete while connected but stop silently after a network drop, so real-time jobs on shares keep a verification scan and re-create their watcher
 - Spike 3 (FEAT-0008) recorded in ADR-025: a share connects through the credential Windows has saved, with Launch Deck never seeing the password; the error codes and two calling traps are recorded
 - Decided: a container switched to a keyfile gets its key over a one-time named pipe, so no secret is on VeraCrypt's command line; `/p` stays only for containers that keep a password (ADR-024, FEAT-0007)

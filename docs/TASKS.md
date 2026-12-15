@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0016
+Features : FEAT-0017
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -370,5 +370,22 @@ branch `feat/m0-foundation`, one commit per item.
 - [ ] App: by hand, on a throwaway TrueCrypt volume, or on one of the owner's volumes mounted by the owner
 - [ ] Docs: ADR-023 · DESIGN §5.3 · CHANGELOG · CHECKLIST
 - **Notes:** Deferred from FEAT-0006 by the owner on 2026-12-15. VeraCrypt can't create TrueCrypt-format volumes, so a test volume needs TrueCrypt itself, or the check is made by the owner on a real volume. Only `/tc` acceptance (1.25.9) and its rejection (1.26) were measured in M0.
+
+### FEAT-0016 · Import FreeFileSync batch jobs as Launch Deck sync jobs
+- **State:** Pending · **Spec:** docs/DESIGN.md §11 (import), §8.2, §8.3 · **Milestone:** M3
+- **Depends on:** the M2 sync engine and the M3 Jobs page (their items are filed when those milestones start)
+- [ ] Read `.ffs_batch` files (XML format 23): the folder pair, compare variant, ignore time shift, sync direction (both the `Differences` and the `Changes` form), deletion policy, include and exclude filters, size filters, and the error retry count and delay
+- [ ] Group batch files with the same source and the same filters into one job with several targets; a `.cmd` wrapper that calls them can be given as the grouping instead
+- [ ] Map: a one-way mirror → `mode = "mirror"`; `TimeAndSize` → `detect = "metadata"`; `IgnoreTimeShift` → `ignore_time_shift = true`; filters → globs. `RecycleBin` and `Permanent` deletion both become versions, and the review says so
+- [ ] Anything it can't map (two-way, a versioning folder, a post-sync command, email, a batch with more than one pair) is listed on the review, never silently dropped
+- [ ] The review shows every job with its source, targets and filters, and every imported job arrives **disabled** (DESIGN §14)
+- [ ] Test: hand-written `.ffs_batch` fixtures with made-up paths (both XML forms, include and exclude filters, one the importer can't map); assert the resulting `jobs.toml`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — import the owner's set (28 `.cmd`, 174 `.ffs_batch`) and check the review screen; no run against real targets
+- [ ] Docs: DESIGN §11, §8.3 · ADR for the XML parser dependency · README · CHANGELOG · CHECKLIST
+- **Notes:** Asked for by the owner on 2026-12-15, to replace their FreeFileSync setup.
+  - What the owner's set uses: 174 batch files outside `ARCHIVE`. All compare by time and size with ignore time shift, and each has one folder pair. 162 are mirrors in the `Differences` form with Recycle Bin deletion; 12 use the `Changes` form with permanent deletion. 131 have an include list, and 32 have excludes. Sources are on K: and D:; targets are on N:, V:, K:, D:, E: and two shares.
+  - Their `.cmd` wrappers stop every target when one is missing. Launch Deck checks each target on its own (§8.4).
+  - The owner's real files are never copied into the repository as fixtures.
 
 Milestones M1–M5 are filed with `/milestone M<n> start` when they begin.
