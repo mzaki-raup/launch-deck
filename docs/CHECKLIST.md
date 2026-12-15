@@ -45,21 +45,21 @@ Last updated: 2026-12-13
 | CI/CD workflows | In-Progress | FEAT-0012: runs on every push to both forges (ADR-021, docs/CI-CD.md); GitHub CI green through `ff210fb` with the full Rust gate and the smoke test. **Not made:** a published release (publishing stays off until Q14) |
 
 ## M1 — Job engine, vault, secure mounts, script macros, supervisor
-> **Exit criteria:** to be confirmed when M1 starts (`/milestone M1 start`).
+> **Exit criteria:** confirmed by the owner on 2026-12-15; see docs/ROADMAP.md → M1. Started 2026-12-15 on `feat/m1-job-engine` while M0 is still open (the owner's decision).
 
 | Item | State | Notes |
 |---|---|---|
-| Job model, `jobs.toml`, dependency graph | Pending | |
-| Scheduler, conditions, catch-up | Pending | |
-| Runner and retry policy | Pending | |
-| Run history | Pending | |
-| Vault and unlock window | Pending | |
-| Mount jobs (VeraCrypt, shares) | Pending | |
-| Script macros and runtimes | Pending | |
-| Startup sequence, journal, Start with Windows | Pending | |
-| Supervisor and safe mode | Pending | |
-| Error digest and notifications | Pending | |
-| Secret-leak test, perf-smoke in CI | Pending | |
+| Job model, `jobs.toml`, dependency graph | Pending |FEAT-0018 |
+| Scheduler, conditions, catch-up | Pending |FEAT-0023 |
+| Runner and retry policy | Pending |FEAT-0024 |
+| Run history | Pending |FEAT-0025 |
+| Vault and unlock window | Pending |FEAT-0017, FEAT-0019, FEAT-0020 |
+| Mount jobs (VeraCrypt, shares) | Pending |FEAT-0026, FEAT-0027, FEAT-0015 |
+| Script macros and runtimes | Pending |FEAT-0022, FEAT-0028 |
+| Startup sequence, journal, Start with Windows | Pending |FEAT-0029 |
+| Supervisor and safe mode | Pending |FEAT-0030 |
+| Error digest and notifications | Pending |FEAT-0031 |
+| Secret-leak test, perf-smoke in CI | Pending |FEAT-0021, FEAT-0032 |
 
 ## M2 — Sync engine
 > **Exit criteria:** to be confirmed when M2 starts.

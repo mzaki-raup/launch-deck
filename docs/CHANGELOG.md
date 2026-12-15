@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- M1 started: exit criteria approved by the owner and recorded in the roadmap; FEAT-0017 to FEAT-0032 filed under task version v0.0.2, with FEAT-0015 moved in from the backlog
 - The remaining design ADRs (ADR-002 to ADR-005, ADR-007 to ADR-011, ADR-014, ADR-015) accepted by the owner; ADR-008 and ADR-014 gain dated amendments pointing at ADR-023, ADR-024 and ADR-027
 - ADR-006 (shares use the credential Windows saved) and ADR-013 (notifications as tray balloons) accepted by the owner
 - ADR-025 to ADR-028 (spikes 3–6) accepted by the owner

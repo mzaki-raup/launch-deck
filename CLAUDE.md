@@ -76,7 +76,9 @@ script and mouse macros, and has a supervisor that restarts it after a crash
 and resumes an unfinished startup. All of its data lives in `LaunchDeckData/`
 beside the exe.
 
-**Status: milestone M0.** The Cargo workspace exists (FEAT-0001), so the gate
+**Status: milestone M1**, started by the owner on 2026-12-15 on
+`feat/m1-job-engine` while M0's items stay open on `feat/m0-foundation`
+(neither is merged into `main` yet). The Cargo workspace exists (FEAT-0001), so the gate
 below runs for real, and CI runs it on both forges
 ([docs/CI-CD.md](docs/CI-CD.md)). Most crates arrive in later milestones
 ([docs/ROADMAP.md](docs/ROADMAP.md)).

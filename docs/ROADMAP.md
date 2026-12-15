@@ -35,6 +35,17 @@
 - [ ] Daily error digest and per-job failure notifications.
 - [ ] Secret-leak test; perf-smoke tool and budgets in CI.
 
+**Exit criteria** (proposed and approved by the owner on 2026-12-15):
+1. A `jobs.toml` with a mount, a share, a script and dependencies between them loads; a broken one fails with an error naming the file, line and column.
+2. Retries follow DESIGN §4.4 (3 scheduled and startup, 5 real time, 0 manual and hotkey, counted per slot), and every run is recorded in run history.
+3. The vault can be created, unlocked, locked and given a new password; a wrong password gets a backoff; an interrupted save recovers from `.bak`; "unlock on this PC" works.
+4. The secret-leak test passes in CI: no test password appears in any file, log, crash report or output.
+5. At startup a test container mounts through installed VeraCrypt 1.25.9 with no prompt, on T: or U: only; a share connects through its saved credential; both are undone on exit.
+6. Killing the agent mid-startup makes the supervisor restart it and resume without mounting anything twice; three crashes in two minutes give safe mode.
+7. **Start with Windows** writes the Run value and removes it when switched off.
+8. Idle with 10 jobs and the vault unlocked, the agent stays under 20 MB and 0.2 % CPU with no wake-ups except the 5 s heartbeat, checked by the perf-smoke tool in CI.
+9. The gate is green, and each item has been exercised in the running app on a scratch data folder.
+
 ### M2 — Sync engine (≈ 4–6 weeks)
 - [ ] Planner: scan, filters, change detection (metadata, metadata+hash, hash), rename detection.
 - [ ] State database per job.

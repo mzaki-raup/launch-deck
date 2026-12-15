@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0017
+Features : FEAT-0033
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -367,16 +367,226 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Docs: DESIGN §5.5 · README · CHANGELOG
 - **Notes:** Asked for by the owner on 2026-12-14. At 16 and 20 px the artwork reads as a colourful tile, and its small glyphs only show from 32 px; a simplified small-size drawing would be the owner's call. Not checked: the tray at 150 % and 200 % scaling.
 
-## Backlog
+## v0.0.2 — Planned
 
-### FEAT-0013 · The exe carries its update source, and release verification checks it
-- **State:** Pending · **Spec:** docs/DESIGN.md §16 · ADR-021 · **Milestone:** M5
-- [ ] The updater reads `LAUNCHDECK_RELEASE_REPO` at build time (`option_env!`) and embeds `[launchdeck-update-source=<repo url>]` in the exe
-- [ ] Remove `-SkipBakedSource` from both release workflows
-- [ ] Test: a build with and without the variable; `verify-release.ps1` fails on an exe built for the other forge
+Milestone M1 — job engine, vault, secure mounts, script macros, supervisor.
+Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-job-engine`, cut from `feat/m0-foundation`; nothing from M1 reaches `main` until M0 closes. Exit criteria: docs/ROADMAP.md → M1.
+
+### FEAT-0017 · M1's new dependencies, in one ADR
+- **State:** Pending · **Spec:** docs/DECISIONS.md · ADR-022 (the M0 precedent) · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0001
+- [ ] ADR-029 lists every new crate with version and licence: argon2, chacha20poly1305, secrecy, zeroize, rusqlite (bundled), and a cron and time-zone crate for DST
+- [ ] The owner approves ADR-029 before any of them is added
+- [ ] `cargo deny check` stays green with them
+- [ ] Test: `cargo deny check` and `cargo tree -d` show no banned or duplicate crate
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: a release from each forge verifies with the check on
-- [ ] Docs: DESIGN §16 · docs/CI-CD.md · CHANGELOG
+- [ ] App: `--data-dir ./tmp-data` — `--self-test` still passes, and the release exe stays under the 12 MB budget (DESIGN §15)
+- [ ] Docs: ADR-029 · DESIGN §2 table · CHANGELOG
+
+### FEAT-0018 · The job model, `jobs.toml` loading and the dependency graph
+- **State:** Pending · **Spec:** docs/DESIGN.md §4, §10 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0001
+- [ ] The job model in `launchdeck-core`: id, name, kind (mount, share, script), triggers, conditions, `depends_on`, enabled
+- [ ] `config.toml` and `jobs.toml` load with serde; every error names the file, line and column (DESIGN §10.4)
+- [ ] Path tokens (`{LD_DRIVE}`, `{LD_DATA}`, `{LD_EXE_DIR}`, `{USERPROFILE}`, `{DESKTOP}`) are expanded
+- [ ] The dependency graph by id: a cycle or a missing id is a validation error naming the jobs
+- [ ] Test: valid and broken fixtures (bad TOML, a Windows path in a basic string, a cycle, a missing dependency); assert each message names the file and line
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a broken `jobs.toml` makes `--self-test` fail naming the line; a valid one with a mount, a share and a script loads
+- [ ] Docs: DESIGN §4, §10 · CHANGELOG · CHECKLIST
+
+### FEAT-0019 · The vault format and crypto
+- **State:** Pending · **Spec:** docs/DESIGN.md §6 · docs/specs/vault.md (written first) · ADR-005 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0017
+- [ ] `docs/specs/vault.md` first: the byte layout, KDF parameters, nonce rules and format version, reviewed by the owner before any code
+- [ ] `launchdeck-vault` joins the workspace: create, unlock, lock, change the master password, and the recovery key
+- [ ] A fresh random nonce on every save; temp file, flush, rename; `.bak` kept
+- [ ] Secrets are `secrecy` types; the vault key lives in `Zeroizing` and is zeroized on lock
+- [ ] A wrong password gets a backoff, never a lock-out that deletes or corrupts anything
+- [ ] Test: round trip, wrong-password rejection, a tampered header and a tampered body detected, re-wrap after a password change, `.bak` recovery after an interrupted save
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — `--self-test` round-trips a vault in memory; a vault created on disk unlocks after a restart
+- [ ] Docs: docs/specs/vault.md · DESIGN §6 · CHANGELOG · CHECKLIST
+- **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code.
+
+### FEAT-0020 · Unlock on this PC (DPAPI), the unlock window and auto-lock
+- **State:** Pending · **Spec:** docs/DESIGN.md §6 · ADR-016 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0019
+- [ ] DPAPI wraps the vault key (not the password) for this Windows user on this PC, through `launchdeck-platform-win`
+- [ ] A PC with no wrap asks for the master password once; the user can forget a PC
+- [ ] A minimal unlock window on the agent's UI thread that never blocks it
+- [ ] Auto-lock as DESIGN §6 says; locking zeroizes the key
+- [ ] Test: wrap and unwrap round trip; a wrap from another user or PC is refused; lock clears the key
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — first start asks once; a restart unlocks without asking; Lock Vault from the tray locks it
+- [ ] Docs: DESIGN §6 · CHANGELOG · CHECKLIST
+
+### FEAT-0021 · The secret-leak test, in CI
+- **State:** Pending · **Spec:** docs/DESIGN.md §18 · §13.4 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0019
+- [ ] A full self-test run with known `test-password-…` fixtures, then a search of every file under the data folder, every crash report and the captured output for them
+- [ ] Runs in CI on both forges; any hit fails the run
+- [ ] Test: the leak test itself, plus a deliberately leaking fixture that it catches
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the test runs green against the real exe
+- [ ] Docs: DESIGN §18 · docs/CI-CD.md · CHANGELOG · CHECKLIST
+- **Notes:** Built right after the vault so every later item runs under it.
+
+### FEAT-0022 · The child-process helper: Job Object, no window, timeout, captured output
+- **State:** Pending · **Spec:** docs/DESIGN.md §5, §9.1 · rules/threads-and-scheduling.md · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0001
+- [ ] One spawn helper in `launchdeck-platform-win`; nothing else calls `std::process::Command::new`
+- [ ] Every child goes into a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+- [ ] `CREATE_NO_WINDOW` unless the job asks for `visible` or `minimized`
+- [ ] A timeout (default 10 min for scripts) kills the whole tree
+- [ ] stdout and stderr captured on their own threads, the last 64 KiB kept, with an encoding fallback
+- [ ] Environment additions go to the child only
+- [ ] Test: a child that spawns a grandchild is killed with it on timeout and on agent exit; a chatty child doesn't deadlock; output encoding fallback
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a `cmd /c echo` script job runs and its output shows in the run record
+- [ ] Docs: DESIGN §5, §9.1 · CHANGELOG
+
+### FEAT-0023 · The scheduler: timer heap, schedules and cron, conditions, catch-up
+- **State:** Pending · **Spec:** docs/DESIGN.md §4.1–§4.3 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0018
+- [ ] A min-heap of `(next_due, job_id)` on its own thread, waiting on a condition variable with a bounded timeout; the clock is re-checked on every wake
+- [ ] Every schedule type and cron; DST, month ends and time-zone changes
+- [ ] Conditions (`on_ac_power`, `path_exists`, `host_reachable`, `idle_for`) checked when a trigger fires; a false one records `skipped`
+- [ ] Missed schedules follow `catch_up` (run once, staggered, or skip); never once per missed slot
+- [ ] Re-plan after resume, a clock change and a time-zone change
+- [ ] Test: planning across DST, month ends and cron; catch-up; conditions recorded as `skipped`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a job due every minute runs on time; the agent shows no wake-ups between due times
+- [ ] Docs: DESIGN §4 · CHANGELOG · CHECKLIST
+
+### FEAT-0024 · The runner pool and the retry policy
+- **State:** Pending · **Spec:** docs/DESIGN.md §4.4 · §3 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0023
+- [ ] A runner pool of 2–4 named threads; job kinds return a `RunOutcome` and never time or retry themselves
+- [ ] Retries: 3 scheduled, startup, `after` and `on_event`; 5 real time; 0 manual and hotkey
+- [ ] Retries belong to one slot; pending retries are dropped and logged when the next slot arrives
+- [ ] Only retryable failures retry; a config error, a wrong password or a guard stop never does
+- [ ] Dependencies gate the run; one that failed for good records `blocked`, naming it
+- [ ] Test: retry counting per trigger kind and per slot, non-retryable failures, `blocked`
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a failing script job retries 3 times and stops; a manual run doesn't retry
+- [ ] Docs: DESIGN §4 · CHANGELOG · CHECKLIST
+
+### FEAT-0025 · Run history in the state database
+- **State:** Pending · **Spec:** docs/DESIGN.md §4.5, §13 · ADR-007 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0017, FEAT-0024
+- [ ] `state\launchdeck.db` (rusqlite, bundled) with a schema version; writes batched in transactions
+- [ ] Every run recorded: job, trigger, start, end, outcome, retry number, the last 64 KiB of output, redacted
+- [ ] Retention as DESIGN says
+- [ ] Test: the schema migrates from empty; records round-trip; output is redacted
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — runs of the jobs above appear in the database with the right outcomes
+- [ ] Docs: DESIGN §4.5, §13 · CHANGELOG · CHECKLIST
+
+### FEAT-0026 · VeraCrypt mount jobs
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.3, §7 · ADR-008, ADR-023, ADR-024 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0019, FEAT-0022, FEAT-0024
+- [ ] Mounts run the installed VeraCrypt, unelevated; a portable VeraCrypt is allowed but judged by the volume appearing, never by its exit code
+- [ ] Idempotent: a volume already mounted is success, so a resumed startup never mounts twice
+- [ ] `/tc` only after reading the chosen exe's file version (`VS_FIXEDFILEINFO`) shows TrueCrypt mode exists (1.25.9 or earlier)
+- [ ] A keyfile container gets its key over a one-time pipe: random name, first instance only, current-user DACL, served once to the VeraCrypt PID Launch Deck started, closed when it exits
+- [ ] `/p` only for a container that keeps a password; redacted to `/p ***` everywhere; the process is waited on
+- [ ] Clear errors for a wrong password, a letter in use and a missing file; dismount on exit
+- [ ] Test: against test containers only: mount, already mounted, wrong password, letter in use, missing file, pipe keyfile, dismount; the pipe refuses a second client and a wrong PID
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a test container mounts at startup on T: with no prompt and dismounts on exit
+- [ ] Docs: DESIGN §5.3, §7 · CHANGELOG · CHECKLIST
+- **Notes:** Mount tests use only test containers created by the test, on T: or U:, with `test-password-…` fixtures; never N:, K:, V: or the owner's real volumes.
+
+### FEAT-0027 · Network share jobs
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.2, §7 · ADR-006, ADR-025 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0024
+- [ ] A TCP 445 reachability check with a 2 s timeout before connecting
+- [ ] `WNetAddConnection2W` with a null `PCWSTR` for user and password (never an empty string), `CONNECT_TEMPORARY`, never a persistent mapping
+- [ ] Never passes a user name of its own
+- [ ] Messages for 1219 (another account already connected), 1326 and 5 (the saved credential was rejected), and 67 and 53 (not reachable)
+- [ ] Disconnect on exit
+- [ ] Test: error mapping; the null-pointer call shape; unreachable fails within the reachability timeout
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a share job connects to the owner's share at startup and disconnects on exit
+- [ ] Docs: DESIGN §5.2 · CHANGELOG · CHECKLIST
+- **Notes:** No logon attempts with a made-up or partial credential against the owner's PCs (FEAT-0008).
+
+### FEAT-0028 · Script macros: runtimes and interpreter resolution
+- **State:** Pending · **Spec:** docs/DESIGN.md §9.1 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0022, FEAT-0024
+- [ ] `launchdeck-macro` joins the workspace: every runtime in §9.1, with interpreter resolution
+- [ ] Scripts run through the FEAT-0022 helper, with the job's timeout and captured output
+- [ ] "Run as admin" goes through `runas`, and the UAC prompt shows every time
+- [ ] Test: interpreter resolution for each runtime; a timeout kills the tree; output capture
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — one script per runtime that is installed here runs from a job; missing runtimes give a clear error
+- [ ] Docs: DESIGN §9.1 · CHANGELOG · CHECKLIST
+
+### FEAT-0029 · The startup sequence, the startup journal and Start with Windows
+- **State:** Pending · **Spec:** docs/DESIGN.md §12 · ADR-004 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0024, FEAT-0026, FEAT-0027
+- [ ] The startup sequence of §12, recorded step by step in the startup journal under the data folder
+- [ ] **Start with Windows** writes the single HKCU `Run` value through `launchdeck-platform-win`, refreshes it on each launch, and deletes it when turned off
+- [ ] A missing `Run` key is treated as "nothing set"
+- [ ] Test: the journal resumes after an interruption; autostart against a test registry key path only
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — turning Start with Windows on and off adds and removes the value; a logon runs the startup jobs in order
+- [ ] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+
+### FEAT-0030 · The supervisor: heartbeat, restart with backoff, safe mode
+- **State:** Pending · **Spec:** docs/DESIGN.md §12 · ADR-002, ADR-011 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0029
+- [ ] `launchdeck-supervisor` joins the workspace; `LaunchDeck.exe` with no flags spawns `--agent` and does nothing else
+- [ ] A heartbeat over the IPC pipe every 5 s; a missed heartbeat is a hang
+- [ ] Restart after a crash or hang with backoff 1, 2, 5, 10, 30 s
+- [ ] Three crashes in two minutes means safe mode, not another restart
+- [ ] A restart resumes from the startup journal without mounting twice
+- [ ] Crash reports under `crash/`, redacted, with no minidump; at most one restart notice per 10 minutes
+- [ ] Test: a test agent that panics, hangs and exits on command: restart, backoff, hang detection, safe mode, resume
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — killing the agent mid-startup restarts it and resumes; three quick crashes show the safe-mode tray state
+- [ ] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+
+### FEAT-0031 · The daily error digest and per-job failure notifications
+- **State:** Pending · **Spec:** docs/DESIGN.md §13.3 · ADR-013, ADR-028 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0025
+- [ ] The digest at start and daily at 09:00 (Q13); nothing to report means no notification
+- [ ] Opt-in per-job failure notices, rate-limited
+- [ ] `NOTIFYICON_VERSION_4`; a click on the toast opens the page it's about (the placeholder until M3)
+- [ ] A timeout within 0.5 s of showing counts as suppressed: logged, not repeated
+- [ ] News never lives only in a notification: the tray keeps its "error since you last looked" state
+- [ ] Test: digest content and timing; rate limits; the suppression rule
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a failing job produces the digest toast and the tray error state; Do not disturb leaves the tray state in place
+- [ ] Docs: DESIGN §13.3 · CHANGELOG · CHECKLIST
+
+### FEAT-0032 · The perf-smoke tool and the budgets in CI
+- **State:** Pending · **Spec:** docs/DESIGN.md §15 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0024
+- [ ] `tools/perf-smoke` runs the agent with a fixed `jobs.toml` (10 jobs, vault unlocked) for 60 s
+- [ ] Samples the private working set and CPU time; fails above budget + 20 %
+- [ ] Runs in CI on a release build
+- [ ] Test: the tool's sampling; a deliberately busy agent fails it
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — the agent idles under 20 MB and 0.2 % CPU with no wake-ups except the 5 s heartbeat
+- [ ] Docs: DESIGN §15 · docs/CI-CD.md · CHANGELOG · CHECKLIST
 
 ### FEAT-0015 · Check: a real TrueCrypt volume mounts with `/tc` under installed VeraCrypt 1.25.9
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.3 · ADR-023 · **Milestone:** M1
@@ -388,6 +598,17 @@ branch `feat/m0-foundation`, one commit per item.
 - [ ] App: by hand, on a throwaway TrueCrypt volume, or on one of the owner's volumes mounted by the owner
 - [ ] Docs: ADR-023 · DESIGN §5.3 · CHANGELOG · CHECKLIST
 - **Notes:** Deferred from FEAT-0006 by the owner on 2026-12-15. VeraCrypt can't create TrueCrypt-format volumes, so a test volume needs TrueCrypt itself, or the check is made by the owner on a real volume. Only `/tc` acceptance (1.25.9) and its rejection (1.26) were measured in M0.
+
+## Backlog
+
+### FEAT-0013 · The exe carries its update source, and release verification checks it
+- **State:** Pending · **Spec:** docs/DESIGN.md §16 · ADR-021 · **Milestone:** M5
+- [ ] The updater reads `LAUNCHDECK_RELEASE_REPO` at build time (`option_env!`) and embeds `[launchdeck-update-source=<repo url>]` in the exe
+- [ ] Remove `-SkipBakedSource` from both release workflows
+- [ ] Test: a build with and without the variable; `verify-release.ps1` fails on an exe built for the other forge
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: a release from each forge verifies with the check on
+- [ ] Docs: DESIGN §16 · docs/CI-CD.md · CHANGELOG
 
 ### FEAT-0016 · Import FreeFileSync batch jobs as Launch Deck sync jobs
 - **State:** Pending · **Spec:** docs/DESIGN.md §11 (import), §8.2, §8.3 · **Milestone:** M3
