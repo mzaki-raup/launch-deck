@@ -42,7 +42,7 @@ Last updated: 2026-12-13
 | Spike: `notify` on SMB | In-Progress | FEAT-0009, ADR-026 (Proposed): 1,000 of 1,000 events of every kind on the share, including changes made on the serving PC; after a ~30 s network drop the watcher went silent for good with no error, so share jobs keep the 5-minute verification scan and re-create the watcher. **Not made:** a drop on this PC's side, a NAS, buffer overflow |
 | Spike: mouse hook and `SendInput` | In-Progress | FEAT-0010, ADR-027 (Proposed): exact at 100 % and 150 % as a per-monitor-aware v2 process (0 of 5 when DPI-unaware); an elevated foreground window silently drops all injected input, so playback verifies each move. **Not made:** a second monitor (negative coordinates) |
 | Spike: tray-balloon notifications | In-Progress | FEAT-0011, ADR-028 (Proposed): on Windows 11 the balloon shows as a toast and is kept in the notification centre; a toast click reaches the agent and a notification-centre click doesn't; Do not disturb drops it at once. **Not made:** Windows 10 22H2 |
-| CI/CD workflows | In-Progress | FEAT-0012: written (ADR-021, docs/CI-CD.md); not yet run, the repositories don't exist |
+| CI/CD workflows | In-Progress | FEAT-0012: runs on every push to both forges (ADR-021, docs/CI-CD.md); GitHub CI green through `ff210fb` with the full Rust gate and the smoke test. **Not made:** a published release (publishing stays off until Q14) |
 
 ## M1 — Job engine, vault, secure mounts, script macros, supervisor
 > **Exit criteria:** to be confirmed when M1 starts (`/milestone M1 start`).

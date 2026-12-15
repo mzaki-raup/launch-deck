@@ -333,11 +333,12 @@ branch `feat/m0-foundation`, one commit per item.
 - [x] Publishing off until the repository variable `LD_RELEASES` is `on` (ROADMAP Q14)
 - [x] Test: a grep of the new files finds no sibling project's URL, account, key name or path
 - [x] Test: every script parses; the release planner's Pester tests pass locally; both workflow files' YAML parses
-- [ ] Test: `scripts/smoke-test.ps1` against a real release build (needs FEAT-0001's exe)
-- [ ] Gate: no code yet; the workflows skip their Rust steps until FEAT-0001 creates `Cargo.toml`
+- [x] Test: `scripts/smoke-test.ps1` against a real release build (needs FEAT-0001's exe)
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: first branch green on both forges; with publishing on, one release published, verified and mirrored (needs the repositories, the key and the secrets: docs/CI-CD.md setup guide)
 - [x] Docs: docs/CI-CD.md · keys/README.md · ADR-021 · DESIGN §16 · ROADMAP Q14 · CHANGELOG · CHECKLIST · README · rules (git, docs-and-release) · CLAUDE.md
 - **Notes:** The owner asked for this item directly on 2026-12-14, ahead of the M0 go-ahead. On 2026-12-14 `feat/m0-ci-cd` ran green on both forges and was merged; GitHub CI on `main` was green too, with the Rust steps skipped (no `Cargo.toml`). The App box stays open for the publishing half. Forgejo shows `::notice::`/`::warning::` lines only in step logs, not as annotations, so the guide now names the step to open. Packaging needs `THIRD_PARTY_NOTICES.md`, generated with `scripts/make-notices.ps1` once FEAT-0001 has a `Cargo.lock`.
+  - 2026-12-15: since FEAT-0001 the workflows run their Rust steps. GitHub CI on `feat/m0-foundation` (`ff210fb`) ran fmt, clippy, the tests, `cargo deny`, the release build and the smoke test on Windows, and clippy and the tests on Linux, all green. The smoke test also passed locally against the release exe on 2026-12-15. The Gate box was reworded from "no code yet" to the gate it now runs.
 
 ### CR-0001 · The executable is named `LaunchDeck.exe`
 - **State:** Completed · **Spec:** docs/DESIGN.md §3, §16, §17 · ADR-021 · **Milestone:** M0
