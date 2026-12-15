@@ -80,8 +80,8 @@ beside the exe.
 below runs for real, and CI runs it on both forges
 ([docs/CI-CD.md](docs/CI-CD.md)). Most crates arrive in later milestones
 ([docs/ROADMAP.md](docs/ROADMAP.md)).
-Roadmap questions 1–13 were answered by the owner on 2026-12-13; question 14
-(when releases start) is open, and no question is ever answered in code.
+Roadmap questions 1–13 were answered by the owner on 2026-12-13 and question
+15 (VeraCrypt 1.25.9) on 2026-12-15; question 14 (when releases start) is open, and no question is ever answered in code.
 
 The guidelines above are general. Launch Deck's own rules live in
 `.claude/rules/`, split by area so a session loads only what it needs. **Read

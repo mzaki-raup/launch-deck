@@ -225,7 +225,8 @@ branch `feat/m0-foundation`, one commit per item.
   - The task box stays open: the owner saw "some" prompts while the task runs went by and couldn't place them, and the drive was checked from the unelevated shell, not Explorer. The task then turned out to be a silent elevation route, so the owner dropped it for **installed** VeraCrypt (1.26.31), and it was removed.
   - 2026-12-15: the owner installed 1.26.31. The table, repeated unelevated, gave 0 UAC prompts (counted by watching `consent.exe`) and real exit codes; ADR-023 is Accepted and ADR-020 Superseded.
   - 2026-12-15: with 1.26.31 installed, the owner's portable 1.24 failed on the throwaway container ("An incompatible version of the VeraCrypt driver is currently running"). Their daily `.bat` mounts are affected; ROADMAP question 15 asks what to do. This check is why the TrueCrypt box stays open.
-  - Open: the TrueCrypt box. 1.26 rejects `/tc` with a modal dialog. The exe version is read from `FileVersion` (1.24-Update7, 1.26.31). The owner uses `/tc` daily with 1.24, but with no TrueCrypt test volume and no 1.25.9 here, the exact cut-off isn't checked on this PC.
+  - Question 15 answered (owner, 2026-12-15): install 1.25.9. The owner swapped 1.26.31 for 1.25.9 (signatures checked). The table repeated with it gave 0 prompts, the same exit codes, and `/tc` accepted without a dialog. The version is read from `VS_FIXEDFILEINFO` (1.25.9.0; the string is only `1.25`).
+  - Open: the TrueCrypt box, for one check: a real TrueCrypt-format volume mounted with `/tc` under 1.25.9 (no throwaway TrueCrypt volume here). 1.26 rejects `/tc` with a modal dialog. The exe version is read from `FileVersion` (1.24-Update7, 1.26.31). The owner uses `/tc` daily with 1.24, but with no TrueCrypt test volume and no 1.25.9 here, the exact cut-off isn't checked on this PC.
   - Gate run 2026-12-15 on this branch (the spike changed no code).
 
 ### FEAT-0007 · Spike: how exposed is VeraCrypt's `/p` password

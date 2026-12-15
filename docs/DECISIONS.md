@@ -593,6 +593,34 @@ be the same).
   dismount and a meaningless exit code. The Mounts page says so and suggests
   installing VeraCrypt for unattended mounts. Launch Deck then judges the
   outcome only by the volume appearing.
+
+**Question 15 answered (owner, 2026-12-15): install VeraCrypt 1.25.9.** It is
+the last version with TrueCrypt mode. The owner uninstalled 1.26.31 and
+installed 1.25.9 (signed by IDRIX; the PGP signature checked against key
+`5069A233D55A0EEB174A5FC3821ACD02680D16DE`).
+
+1.25.9 (installed 2026-12-15), unelevated, with the same watcher: **0 UAC
+prompts**.
+
+| Case | Installed 1.25.9 |
+|---|---|
+| Mount, success | exit 0 in 1.8 s |
+| Already mounted at another letter | exit 0 in 0.3 s, nothing new mounted |
+| Letter taken / missing file | exit 1 in 0.2 s |
+| Wrong password | exit 1 in 12.6 s |
+| Dismount | exit 0 in 0.3 s |
+| `/tc` on a VeraCrypt-format container | exit 1 in 0.2 s, no dialog (the switch is accepted) |
+
+- **Reading the version.** The version string of 1.25.9 is just `1.25` (and of
+  1.24-Update7, `1.24-Update7`), so Launch Deck reads the numeric
+  `VS_FIXEDFILEINFO` fields instead: `1.25.9.0` and `1.24.23.0`. TrueCrypt
+  mode is present below 1.26.
+- **Not checked:** mounting a real TrueCrypt-format volume with `/tc`. No
+  throwaway TrueCrypt volume exists here, and the owner's real ones are not
+  touched by tests.
+- **The owner's own `.bat` files** must now call the installed
+  `C:\Program Files\VeraCrypt\VeraCrypt.exe`. Their portable 1.24 copies
+  stop with the incompatible-driver error while 1.25.9 is installed.
 - ADR-020 is superseded, and no Task Scheduler task is written. The only write
   outside the data folder is the HKCU `Run` value again (ADR-004 as amended
   by ADR-020 loses its second item).

@@ -108,8 +108,9 @@ it and its output can land after the next prompt. Pipe it to wait:
   later (M5).
 - Mouse macros only; no keyboard recording.
 - Starts at user logon, not before it (no Windows service in v1).
-- Drives VeraCrypt; doesn't replace it. TrueCrypt volumes only through an
-  older VeraCrypt you point at (newer VeraCrypt dropped TrueCrypt mode).
+- Drives VeraCrypt; doesn't replace it. TrueCrypt volumes need VeraCrypt
+  1.25.9 or older installed (1.26 dropped TrueCrypt mode), and only one
+  VeraCrypt version can run on a PC.
 - Unattended mounts need VeraCrypt installed (its installer asks for admin
   rights once). A portable VeraCrypt works too, but shows a UAC prompt for
   every mount. Launch Deck itself and your scripts never run elevated.
