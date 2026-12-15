@@ -768,3 +768,65 @@ unelevated, always with `CONNECT_TEMPORARY` and never a persistent mapping.
     disconnect it first"
   - 1326 / 5: "the saved credential was rejected"
   - 67 / 53: "server not reachable"
+
+---
+
+## ADR-026 · Spike 4: SMB change notifications are complete while connected, and die silently after a network drop
+
+**Status:** Proposed (2026-12-15, FEAT-0009) · **Milestone:** M0 (spike 4), M2
+
+**Context.** DESIGN §8.6 watches a real-time job's source with `notify`. On a
+UNC path it adds a periodic verification scan until spike 4 shows whether
+the watcher is reliable on SMB.
+
+**What was measured.** The setup, on 2026-12-15:
+- `notify` 8.2.2 (`ReadDirectoryChangesWatcher`, recursive), on Windows 11
+  build 26300.
+- The owner's share, on another PC on the LAN.
+- A workload that creates, modifies, renames and deletes 1,000 files, with
+  10 s between phases.
+- The watcher counted events per kind and per distinct file name.
+
+| Run | create | modify | rename (from / to) | delete | errors |
+|---|---|---|---|---|---|
+| Local folder (baseline) | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 0 |
+| Share, changes made from this PC through SMB | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 0 |
+| Share, changes made **on the other PC itself** | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 1,000 / 1,000 | 0 |
+
+- The watcher of the third run had been idle on the share for about 2 hours
+  before the workload, and still received everything.
+- No buffer overflow or rescan flag in any run. These bursts took 0.3–9 s
+  per phase.
+
+**Network drop.** The other PC's network was switched off for about 30 s
+while a watcher ran here.
+
+| | Files changed | Events received | Error or rescan reported |
+|---|---|---|---|
+| Drop 1: changes made on the other PC while offline | 50 | **0** | none |
+| Drop 1: changes made on the other PC ~20 s after reconnecting | 50 | **0** | none |
+| Drop 2: a probe written from this PC every 10 s for 2 min after reconnecting (the writes succeeded) | 12 | **0** | none |
+
+**After a network drop, the watcher stops delivering for good and says
+nothing.** `notify` reports no error, no rescan, and the channel stays open.
+A real-time job whose source is a share would silently stop syncing until the
+agent restarts.
+
+**Decision (Proposed).**
+1. **Keep the periodic verification scan** for every real-time job whose
+   watched side is a UNC path: metadata only, default every 5 minutes, as in
+   DESIGN §8.6. It is the only check that catches a dead watcher. The label
+   stays "real time (verified every 5 min)".
+2. **Re-create the watcher** on every verification scan, on every network
+   change event (`NotifyAddrChange` / network-list events, §5.5), and after
+   resume. Then a dead watcher misses at most one interval.
+3. **Count a verification scan that finds changes the watcher didn't report**
+   as a watcher fault. Log it in `sync`, show "watcher missed changes; it was
+   restarted" on the job's status line, and keep it in the run history, so a
+   flaky share is visible instead of silently slow.
+4. Local folders keep the plain watcher (no verification scan); overflow
+   still means one full pass.
+
+Not checked: a drop on this PC's own network (it would cut this session);
+the other PC sleeping and waking; a share on a NAS rather than a Windows PC;
+bursts big enough to overflow the 64 KB SMB notification buffer.

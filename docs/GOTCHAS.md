@@ -100,6 +100,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Sync Engine
+- **A `notify` watcher on a share dies silently after a network drop.** No error, no rescan flag, an open channel, and never another event (spike 4, ADR-026). Never trust a quiet watcher on a UNC path: keep the verification scan and re-create the watcher on network change and resume (FEAT-0009).
 - Nothing recorded yet.
 
 ## Script Macros and Child Processes

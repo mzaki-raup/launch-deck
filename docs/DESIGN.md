@@ -344,7 +344,7 @@ A change on one side and deletion on the other always **keeps the changed file**
 
 - `notify` watchers on the source (and on the target, for two-way), debounced: a burst of events becomes one pass over the affected paths after a quiet period (default 2 s, max wait 30 s).
 - **Buffer overflow** or a watcher error means "something changed, I don't know what" → one full pass of that job.
-- **Network shares (⚗ SPIKE 4):** until the spike shows the watcher is reliable on SMB, a real-time job whose watched side is a UNC path also runs a **periodic verification scan** (default every 5 minutes, metadata only). The settings app labels such jobs "real time (verified every 5 min)".
+- **Network shares (✔ spike 4, ADR-026):** while connected, SMB notifications were complete: 1,000 of 1,000 creates, modifies, renames and deletes, whether made through the share or on the serving PC itself. **After a network drop, the watcher goes silent for good with no error**, so a real-time job whose watched side is a UNC path runs a **periodic verification scan** (default every 5 minutes, metadata only; the settings app labels it "real time (verified every 5 min)"). Its watcher is re-created on every verification scan, on network-change events and after resume. A scan that finds changes the watcher didn't report is logged as a watcher fault and shown on the job's status line.
 - A real-time job also runs once at startup to catch changes made while the agent was stopped.
 
 ### 8.7 Delta transfer (M5, opt-in)

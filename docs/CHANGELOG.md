@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Spike 4 (FEAT-0009) recorded in ADR-026: change notifications on a share are complete while connected but stop silently after a network drop, so real-time jobs on shares keep a verification scan and re-create their watcher
 - Spike 3 (FEAT-0008) recorded in ADR-025: a share connects through the credential Windows has saved, with Launch Deck never seeing the password; the error codes and two calling traps are recorded
 - Decided: a container switched to a keyfile gets its key over a one-time named pipe, so no secret is on VeraCrypt's command line; `/p` stays only for containers that keep a password (ADR-024, FEAT-0007)
 - Spike 2 (FEAT-0007) recorded in ADR-024: VeraCrypt's `/p` password is readable by any same-user process for the whole run; a keyfile served over a named pipe avoids the command line

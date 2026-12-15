@@ -267,16 +267,23 @@ branch `feat/m0-foundation`, one commit per item.
   - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0009 · Spike: are file-change notifications reliable on an SMB share
-- **State:** Pending · **Spec:** docs/DESIGN.md §8.6, §5.6 (spike 4) · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §8.6, §5.6 (spike 4) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
-- [ ] `notify` watcher on a local folder and on a UNC share
-- [ ] From another machine: create, modify, rename and delete 1,000 files; count events received and missed
-- [ ] Drop the network for 30 s mid-run and see what the watcher reports afterwards
-- [ ] Test: the counts, recorded in the ADR, with the polling-verification default they justify
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: the run by hand
-- [ ] Docs: ADR in DECISIONS · DESIGN §8.6 · CHANGELOG · CHECKLIST
-- **Notes:** Needs a share and a second machine (or a VM); otherwise Blocked with that reason.
+- [x] `notify` watcher on a local folder and on a UNC share
+- [x] From another machine: create, modify, rename and delete 1,000 files; count events received and missed
+- [x] Drop the network for 30 s mid-run and see what the watcher reports afterwards
+- [x] Test: the counts, recorded in the ADR, with the polling-verification default they justify
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: the run by hand
+- [x] Docs: ADR in DECISIONS · DESIGN §8.6 · CHANGELOG · CHECKLIST
+- **Notes:** spike-4 run of 2026-12-15, recorded in ADR-026 (Proposed):
+  - Setup: `notify` 8.2.2, outside the workspace, on the owner's share on another PC.
+  - 1,000 of 1,000 events for every kind, from a local folder, through SMB from this PC, and on the serving PC itself; no errors or rescans.
+  - After the serving PC's network was off for ~30 s, the watcher received nothing ever again (0 of 112 later changes over two runs) and reported no error.
+  - Not checked: a drop on this PC's side, sleep on the serving PC, a NAS, a notification-buffer overflow.
+  - The empty test folder on the share was left for the owner to delete (their PowerShell window held it open).
+  - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0010 · Spike: mouse hook and `SendInput` across DPI, monitors and elevation
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.4, §5.6 (spike 5) · **Milestone:** M0
