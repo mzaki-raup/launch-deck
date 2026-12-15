@@ -712,3 +712,59 @@ in, and changes nothing for the volumes they don't touch.
   (VeraCrypt → Volume → Change password, once per volume).
 - All of this lives in `launchdeck-platform-win` (the pipe) and the mount job
   (choosing the route); the vault only stores the bytes.
+
+---
+
+## ADR-025 · Spike 3: a NULL-credential connection picks up the saved credential
+
+**Status:** Proposed (2026-12-15, FEAT-0008); confirms ADR-006 without changing it · **Milestone:** M0 (spike 3), M1 · **Amends:** ADR-006
+
+**Context.** ADR-006 has Windows apply the credential the user saved in
+Credential Manager, by calling `WNetAddConnection2W` with `NULL` user and
+password. Spike 3 checks that against a real share.
+
+**What was measured** (2026-12-15, Windows 11 build 26300). The share was
+the owner's, on another PC on the LAN, with a saved `Domain Password`
+credential for its IP address. There was no connection to that server
+before, and everything was cleaned up afterwards. Calls were made
+unelevated, always with `CONNECT_TEMPORARY` and never a persistent mapping.
+
+| Case | Result |
+|---|---|
+| `CredReadW` on the saved domain credential | succeeds, but **0 password bytes** are returned: Windows never hands the password to an app |
+| `WNetAddConnection2W`, `NULL` user and password, share root | **0 (success) in 0.04 s**; listed by `net use`; a subfolder is reachable through it |
+| The same, on a subfolder path (`\\server\share\folder`) | 0 (success) in 0.02 s |
+| The same call again while connected | 0, no error |
+| Other credentials to the same server while connected (a made-up user) | **1219** `ERROR_SESSION_CREDENTIAL_CONFLICT`, after 21 s |
+| Wrong credential (a made-up user, a test password) | 1326 `ERROR_LOGON_FAILURE`, after 24 s |
+| Unreachable server (`192.0.2.1`, a documentation-only address) | 67 `ERROR_BAD_NET_NAME`, **after 42 s** |
+| `WNetCancelConnection2W` | 0; `net use` empty again |
+| A test folder: create, write, read back, delete | all fine; the folder is gone |
+
+**Two traps found.**
+- **An empty string is not NULL.** Passing `""` as user and password (which
+  is what PowerShell sends for `$null`) is an explicit empty credential:
+  `ERROR_ACCESS_DENIED` (5) on a share the saved credential opens. In Rust,
+  pass a null `PCWSTR`, never an empty wide string.
+- **Giving the user name with a NULL password doesn't use the saved
+  password.** Windows tries the session's default password for that user
+  and gets 1326. That counts as a failed logon for the real account on the
+  server, so Launch Deck never sends a user name of its own.
+
+**Not checked:**
+- **"No credential saved."** It would make a failed logon with the owner's
+  account on their PC.
+- **The generic-credential fallback** (`CredReadW` plus explicit
+  credentials). Not needed, since the domain credential path works; it
+  stays unbuilt unless a NAS turns up that needs it.
+
+**Consequences.**
+- ADR-006 stands as written; the generic-credential fallback is not built.
+- The reachability check before a connect (DESIGN §5.2: TCP 445 with a
+  timeout) is required, not optional. An unreachable server otherwise holds
+  a runner for 42 s.
+- The run record maps the codes to messages:
+  - 1219: "already connected to this server with another account;
+    disconnect it first"
+  - 1326 / 5: "the saved credential was rejected"
+  - 67 / 53: "server not reachable"

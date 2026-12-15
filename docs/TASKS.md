@@ -249,16 +249,22 @@ branch `feat/m0-foundation`, one commit per item.
   - **Decided (owner, 2026-12-15):** option 2, a pipe keyfile with a `/p` fallback; ADR-024 is Accepted. Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0008 · Spike: connecting a share with a credential saved in Credential Manager
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.2, §5.6 (spike 3) · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.2, §5.6 (spike 3) · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0001
-- [ ] `WNetAddConnection2W` with `NULL` user and password to a share whose server has a saved domain credential
+- [x] `WNetAddConnection2W` with `NULL` user and password to a share whose server has a saved domain credential
 - [ ] The same with a generic credential, read with `CredReadW` and passed explicitly
 - [ ] Record the error codes for no credential, wrong credential, server unreachable, and an existing connection with other credentials (`ERROR_SESSION_CREDENTIAL_CONFLICT`)
-- [ ] Test: the behaviour table, recorded in the ADR
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: each case by hand against a real share
-- [ ] Docs: ADR in DECISIONS (amends ADR-006) · DESIGN §5.2 · CHANGELOG · CHECKLIST
-- **Notes:** Needs a NAS or another PC with a share; if none is reachable, Blocked with that reason.
+- [x] Test: the behaviour table, recorded in the ADR
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: each case by hand against a real share
+- [x] Docs: ADR in DECISIONS (amends ADR-006) · DESIGN §5.2 · CHANGELOG · CHECKLIST
+- **Notes:** spike-3 run of 2026-12-15 against the owner's share on another PC (saved `Domain Password` credential), recorded in ADR-025:
+  - NULL credentials connected in 0.04 s; `CredReadW` returned 0 password bytes. Wrong credential (a made-up user) gave 1326, unreachable gave 67 after 42 s, and other credentials while connected gave 1219. Disconnect was clean, and the test folder was created, read back and removed.
+  - The error-code box stays open: "no credential" wasn't tried, because it would make a failed logon with the owner's account on their PC.
+  - The generic-credential box stays open: that fallback isn't needed (the domain path works) and wasn't tried.
+  - One failed logon with the owner's real account was made, by a script bug (a user name with an empty password), before the trap was found; it's recorded in GOTCHAS.
+  - Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0009 · Spike: are file-change notifications reliable on an SMB share
 - **State:** Pending · **Spec:** docs/DESIGN.md §8.6, §5.6 (spike 4) · **Milestone:** M0

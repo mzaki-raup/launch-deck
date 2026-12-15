@@ -41,7 +41,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **An out-of-memory CI failure looks like a code failure** (`could not compile <crate>`, the crate merely unlucky). If CI runs on this machine, check nothing else was building first, and pass `-j 4` in CI too.
 
 ## Patch Scripts and Text Editing
-- **An idempotency check of "new text present" fails when the new text contains the old.** A guard like `if new in s and old not in s: skip` never skips such a pair, so a rerun inserts it again (a README banner was added twice). Guard on a marker that only the new text has, and copy the marker out of the replacement text rather than typing it again: a marker typed as `Spike 2 (ADR-024)` never matched the written `Spike 2 (ADR-024, Proposed)`, so the rerun failed. Run every patch script twice before committing.
+- **An idempotency check of "new text present" fails when the new text contains the old.** A guard like `if new in s and old not in s: skip` never skips such a pair, so a rerun inserts it again (a README banner was added twice). Guard on a marker that only the new text has, and copy the marker out of the replacement text rather than typing it again: a marker typed as `Spike 2 (ADR-024)` never matched the written `Spike 2 (ADR-024, Proposed)`, so the rerun failed. Run every patch script twice before committing. A lookup that runs before the skip check ("find the line that starts with …") must tolerate the line being gone already, or the rerun fails there.
 - **Any double-quoted shell string eats backticks, not only heredocs.** `python -c "...`code`..."` ran each backtick span as a command and blanked it, and the script still printed "updated". Use the Edit or Write tool for anything containing backticks or `$`; if a script is unavoidable, write it to a file and run that.
 - **Heredocs.** Use `<<'EOF'` (quoted). An unquoted heredoc expands `` `backticks` `` and `$name`. The Bash tool can also refuse a long quoted heredoc ("unexpected EOF"); write the script to a file instead.
 - **Python on Windows writes CRLF.** `open(p, 'w')` turns `\n` into `\r\n`, so a patched LF file comes back with every line changed. Open with `newline=''`; fix a damaged file with `sed -i 's/\r$//'`.
@@ -95,6 +95,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Secure Mounts and Network Shares
+- **NULL is not an empty string for `WNetAddConnection2W`.** `""` as user and password is an explicit empty credential and gets `ERROR_ACCESS_DENIED`; a null pointer makes Windows apply the saved credential. PowerShell sends `""` for `$null` to a .NET `string` parameter (use `[NullString]::Value`), which is how spike 3 first got a false "saved credentials don't work". In Rust, pass a null `PCWSTR` (FEAT-0008).
+- **Never pass a user name with a NULL password to make Windows "use the saved one".** It uses the session's default password instead, and the server records a failed logon for that account (FEAT-0008).
 - Nothing recorded yet.
 
 ## Sync Engine
