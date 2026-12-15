@@ -74,7 +74,7 @@ fn self_test_passes_on_a_fresh_folder_and_names_each_check_first() {
     let o = run(&["--self-test", "--data-dir", &data.to_string_lossy()]);
     let out = stdout(&o);
     assert!(o.status.success(), "{out}");
-    for check in ["data folder", "config", "logging"] {
+    for check in ["data folder", "config", "jobs", "logging"] {
         let started = out.find(&format!("self-test: {check} ...")).expect("named");
         let verdict = out
             .find(&format!("self-test: {check} ok"))
@@ -96,4 +96,22 @@ fn self_test_fails_on_a_broken_config_and_names_the_file() {
     assert!(out.contains("self-test: config FAILED"), "{out}");
     assert!(out.contains("config.toml"), "{out}");
     assert!(out.contains("line 2"), "{out}");
+}
+
+#[test]
+fn self_test_fails_on_a_broken_jobs_file_with_line_and_column() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).expect("mkdir");
+    std::fs::write(
+        data.join("jobs.toml"),
+        "[[job]]\nid = \"a\"\nname = \"A\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\ndepends_on = [\"missing\"]\n",
+    )
+    .expect("write");
+    let o = run(&["--self-test", "--data-dir", &data.to_string_lossy()]);
+    let out = stdout(&o);
+    assert_eq!(o.status.code(), Some(1), "{out}");
+    assert!(out.contains("self-test: jobs FAILED"), "{out}");
+    assert!(out.contains("jobs.toml, line 7, column 15"), "{out}");
+    assert!(out.contains("'missing'"), "{out}");
 }

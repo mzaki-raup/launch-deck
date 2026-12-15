@@ -49,7 +49,7 @@ Last updated: 2026-12-13
 
 | Item | State | Notes |
 |---|---|---|
-| Job model, `jobs.toml`, dependency graph | Pending |FEAT-0018 |
+| Job model, `jobs.toml`, dependency graph | Completed |FEAT-0018 |
 | Scheduler, conditions, catch-up | Pending |FEAT-0023 |
 | Runner and retry policy | Pending |FEAT-0024 |
 | Run history | Pending |FEAT-0025 |

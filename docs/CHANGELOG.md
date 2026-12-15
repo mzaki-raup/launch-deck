@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- `jobs.toml` loads (FEAT-0018): mount, share and script jobs with triggers, conditions, retry and `depends_on`; every error names the file, line and column, including a cycle, a missing dependency and a misspelt path token; `--self-test` checks it and the agent refuses a broken one. Schema in `docs/specs/jobs.md`
 - ADR-029 (M1's dependencies, an own cron parser on `jiff`) accepted by the owner
 - ADR-029 drafted (Proposed, FEAT-0017): M1's dependencies with versions and licences; cron expressions get an own parser on `jiff` instead of `croner`, which pulls in the unmaintained `chrono`
 - M1 started: exit criteria approved by the owner and recorded in the roadmap; FEAT-0017 to FEAT-0032 filed under task version v0.0.2, with FEAT-0015 moved in from the backlog

@@ -383,20 +383,21 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — `--self-test` still passes, and the release exe stays under the 12 MB budget (DESIGN §15)
 - [ ] Docs: ADR-029 · DESIGN §2 table · CHANGELOG
-- **Notes:** ADR-029 drafted 2026-12-15 (Proposed): `croner` replaced by an own cron parser on `jiff`, because `croner` pulls in `chrono`, which RustSec marks unmaintained. Checked in a scratch project with the workspace's `deny.toml` and release profile: `cargo deny` passes, and the exe is 2.6 MB with all the crates linked. The owner accepted ADR-029 on 2026-12-15. The remaining boxes close as each crate lands in the item that first uses it (FEAT-0018, FEAT-0019, FEAT-0023, FEAT-0025).
+- **Notes:** ADR-029 drafted 2026-12-15 (Proposed): `croner` replaced by an own cron parser on `jiff`, because `croner` pulls in `chrono`, which RustSec marks unmaintained. Checked in a scratch project with the workspace's `deny.toml` and release profile: `cargo deny` passes, and the exe is 2.6 MB with all the crates linked. The owner accepted ADR-029 on 2026-12-15. The remaining boxes close as each crate lands in the item that first uses it (FEAT-0019, FEAT-0023, FEAT-0025; FEAT-0018 needed none of them).
 
 ### FEAT-0018 · The job model, `jobs.toml` loading and the dependency graph
-- **State:** Pending · **Spec:** docs/DESIGN.md §4, §10 · **Milestone:** M1
+- **State:** Completed · **Spec:** docs/DESIGN.md §4, §10 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0001
-- [ ] The job model in `launchdeck-core`: id, name, kind (mount, share, script), triggers, conditions, `depends_on`, enabled
-- [ ] `config.toml` and `jobs.toml` load with serde; every error names the file, line and column (DESIGN §10.4)
-- [ ] Path tokens (`{LD_DRIVE}`, `{LD_DATA}`, `{LD_EXE_DIR}`, `{USERPROFILE}`, `{DESKTOP}`) are expanded
-- [ ] The dependency graph by id: a cycle or a missing id is a validation error naming the jobs
-- [ ] Test: valid and broken fixtures (bad TOML, a Windows path in a basic string, a cycle, a missing dependency); assert each message names the file and line
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a broken `jobs.toml` makes `--self-test` fail naming the line; a valid one with a mount, a share and a script loads
-- [ ] Docs: DESIGN §4, §10 · CHANGELOG · CHECKLIST
+- [x] The job model in `launchdeck-core`: id, name, kind (mount, share, script), triggers, conditions, `depends_on`, enabled
+- [x] `config.toml` and `jobs.toml` load with serde; every error names the file, line and column (DESIGN §10.4)
+- [x] Path tokens (`{LD_DRIVE}`, `{LD_DATA}`, `{LD_EXE_DIR}`, `{USERPROFILE}`, `{DESKTOP}`) are expanded
+- [x] The dependency graph by id: a cycle or a missing id is a validation error naming the jobs
+- [x] Test: valid and broken fixtures (bad TOML, a Windows path in a basic string, a cycle, a missing dependency); assert each message names the file and line
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `--data-dir ./tmp-data` — a broken `jobs.toml` makes `--self-test` fail naming the line; a valid one with a mount, a share and a script loads
+- [x] Docs: DESIGN §4, §10 · CHANGELOG · CHECKLIST
+- **Notes:** Done 2026-12-15. The M1 fields are pinned in `docs/specs/jobs.md`, written first. Following DESIGN §4.1 and §7, a share is `kind = "mount"` with `target = "share"` and a script is `kind = "macro.script"`. Later kinds (`sync`, `macro.input`, `macro.keepawake`) and triggers (`realtime`, `hotkey`, `on_event`) are refused with the milestone that adds them, never dropped. Errors found after parsing (an unknown or duplicate id, a cycle, a misspelt path token, a field of another kind) carry the line and column through `toml::Spanned`. Paths are kept as written, and `paths::expand` turns tokens into paths when a job runs. The agent supplies the token values, `{DESKTOP}` included, when the runner arrives (FEAT-0024). Schedule strings are only checked for being non-empty; FEAT-0023 parses them. `config.toml` loading was already M0's, with file and line; `[retry]` and `[vault]` belong to their items. Ids aren't generated here: the settings app does that (M3). No new crate was needed. App check on `./tmp-data` with made-up paths: three jobs load in `--self-test` and in the agent's log ("3 jobs"); a cycle fails both with `jobs.toml, line 30, column 15: depends_on makes a cycle: j-mount → j-share → j-script → j-mount`.
 
 ### FEAT-0019 · The vault format and crypto
 - **State:** Pending · **Spec:** docs/DESIGN.md §6 · docs/specs/vault.md (written first) · ADR-005 · **Milestone:** M1

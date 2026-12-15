@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use launchdeck_core::config::{self, Config, LogLevel};
 use launchdeck_core::data_dir::{self, DataDir};
+use launchdeck_core::jobs;
 use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
 use launchdeck_platform_win::tray::{self, TrayOptions, UiEvent};
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
 struct Started {
     dd: DataDir,
     log: LogHandle,
+    job_count: usize,
 }
 
 /// The agent. M0: it sits in the tray until Exit (DESIGN §3, §5.5).
@@ -94,9 +96,10 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         }
     };
     tracing::info!(
-        "agent started, version {}, data folder {}",
+        "agent started, version {}, data folder {}, {} jobs",
         env!("CARGO_PKG_VERSION"),
-        started.dd.root().display()
+        started.dd.root().display(),
+        started.job_count
     );
     let options = TrayOptions {
         tooltip: TITLE.to_string(),
@@ -137,8 +140,9 @@ fn start(data_dir_arg: Option<PathBuf>) -> anyhow::Result<Started> {
     let exe = std::env::current_exe().context("Launch Deck can't find its own exe")?;
     let dd = data_dir::resolve(data_dir_arg.as_deref(), &exe)?;
     let config = config::load(dd.root())?;
+    let job_count = jobs::load(dd.root())?.jobs.len();
     let log = start_logging(&exe, &dd, &config)?;
-    Ok(Started { dd, log })
+    Ok(Started { dd, log, job_count })
 }
 
 /// `--self-test` (DESIGN §3, M0 scope): one line per check, its name before
@@ -169,6 +173,12 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
         Err(e) => return fail("config", &e),
     };
     println!("self-test: config ok (format {})", config.format);
+
+    begin("jobs");
+    match jobs::load(dd.root()) {
+        Ok(j) => println!("self-test: jobs ok ({} jobs)", j.jobs.len()),
+        Err(e) => return fail("jobs", &e),
+    }
 
     begin("logging");
     let handle = match start_logging(&exe, &dd, &config) {

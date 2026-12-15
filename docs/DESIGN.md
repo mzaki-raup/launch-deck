@@ -128,7 +128,7 @@ M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until t
 | `macro.input` | Play one recorded mouse macro. | §9.2 |
 | `macro.keepawake` | Keep the PC awake (with or without input) while active. | §9.3 |
 
-Every job has: `id` (stable, generated), `name` (unique, user-chosen), `enabled`, `kind`, `triggers`, `conditions`, `depends_on`, `retry`, `notify`, and kind-specific settings. Jobs live in `jobs.toml` (§10.3).
+Every job has: `id` (stable, generated), `name` (unique, user-chosen), `enabled`, `kind`, `triggers`, `conditions`, `depends_on`, `retry`, `notify`, and kind-specific settings. Jobs live in `jobs.toml` (§10.3). Every M1 field, its default and its checks are pinned in [docs/specs/jobs.md](specs/jobs.md).
 
 ### 4.2 Triggers
 
@@ -528,6 +528,8 @@ detect = "metadata+hash"
 depends_on = ["j-7f3a"]                 # by id: "Mount work vault"
 triggers = [{ schedule = "daily at 23:30" }]
 ```
+
+The full M1 schema, field by field, is in [docs/specs/jobs.md](specs/jobs.md).
 
 ### 10.4 Paths and portability
 

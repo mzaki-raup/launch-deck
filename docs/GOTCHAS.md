@@ -92,7 +92,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A page that builds its rows once must rebuild them when a setting changes which rows exist**, not only when the data changes.
 
 ## Scheduler and Jobs
-- Nothing recorded yet.
+- **A path token must start with a capital letter.** The first token rule (capitals, digits and `_` inside braces) read `D:\{2026}\` as a misspelt token and refused a legal folder name. Windows names can hold braces, so a token is `{` + a capital letter + capitals, digits or `_` + `}`, and anything else is part of the name.
+- **Keep `jobs.toml` flat for serde.** `#[serde(tag)]`, `untagged` and `flatten` buffer the input, which throws away `Spanned` positions and silently turns off `deny_unknown_fields`. Read one flat table per job with `deny_unknown_fields`, then check the fields per kind.
 
 ## Vault and Secrets
 - Nothing recorded yet.
