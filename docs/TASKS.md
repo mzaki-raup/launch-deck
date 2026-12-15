@@ -231,15 +231,22 @@ branch `feat/m0-foundation`, one commit per item.
   - Gate run 2026-12-15 on this branch (the spike changed no code).
 
 ### FEAT-0007 · Spike: how exposed is VeraCrypt's `/p` password
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.6 (spike 2), §14 · **Milestone:** M0
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.6 (spike 2), §14 · **Milestone:** M0
+- **Branch:** feat/m0-foundation
 - **Depends on:** FEAT-0006
-- [ ] From a second same-user process, read the VeraCrypt process command line while it mounts
-- [ ] Measure how long the process (and so the password) is visible
+- [x] From a second same-user process, read the VeraCrypt process command line while it mounts
+- [x] Measure how long the process (and so the password) is visible
 - [ ] Try the alternatives: keyfile-only volumes, the `/p` omitted with a keyfile, and anything newer VeraCrypt versions offer
-- [ ] Test: the measurements, recorded in the ADR
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: by hand, with Process Explorer or `Get-CimInstance Win32_Process` showing the command line
-- [ ] Docs: ADR in DECISIONS · PROPOSAL §8 risk row · DESIGN §5.3, §14 · CHANGELOG · CHECKLIST
+- [x] Test: the measurements, recorded in the ADR
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: by hand, with Process Explorer or `Get-CimInstance Win32_Process` showing the command line
+- [x] Docs: ADR in DECISIONS · PROPOSAL §8 risk row · DESIGN §5.3, §14 · CHANGELOG · CHECKLIST
+- **Notes:** spike-2 run of 2026-12-15, recorded in ADR-024 (Proposed):
+  - **Measured:** installed 1.25.9 on the spike-1 test containers. The password was readable for the whole process life: 1.53 s for a mount, 12.75 s for a wrong password. The watcher was an unelevated same-user poller using `NtQueryInformationProcess` with `PROCESS_QUERY_LIMITED_INFORMATION`, every 4.4 ms, which is what the App box's tools read too; it reported booleans only.
+  - **Alternatives:** a keyfile-only container mounted with `/k … /tryemptypass y` and no `/p` (exit 0), and also with a named pipe as the keyfile path (exit 0; the key was served once to the started `VeraCrypt.exe`).
+  - The alternatives box stays open: "anything newer VeraCrypt versions offer" wasn't checked, because 1.26 is no longer installed.
+  - **Persistence:** command-line auditing is off and there is no Sysmon on this PC.
+  - **Waiting on:** the owner's choice between ADR-024's options. Gate run 2026-12-15 (the spike changed no code).
 
 ### FEAT-0008 · Spike: connecting a share with a credential saved in Credential Manager
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.2, §5.6 (spike 3) · **Milestone:** M0

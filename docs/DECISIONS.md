@@ -631,3 +631,66 @@ prompts**.
   is TrueCrypt-format reports that instead of a generic failure. Not checked
   on this PC: no TrueCrypt test volume, and no 1.25.9 here.
 - DESIGN §5.3's mount steps add the outcome checks in finding 2.
+
+---
+
+## ADR-024 · Spike 2: the `/p` password is readable for the whole VeraCrypt run; a keyfile served over a named pipe avoids it
+
+**Status:** Proposed (2026-12-15, FEAT-0007); which route Launch Deck uses is the owner's decision · **Milestone:** M0 (spike 2), M1 · **Amends:** ADR-008
+
+**Context.** DESIGN §5.3 passes a container's password to `VeraCrypt.exe` with
+`/p`, the one documented exception to "no secret on a command line". Spike 2
+measures how exposed that is, and tries the alternatives.
+
+**What was measured** (2026-12-15, Windows 11 build 26300, installed VeraCrypt
+1.25.9, the throwaway containers of spike 1, test passwords only).
+
+A second, unelevated process of the same user polled every `VeraCrypt.exe`
+command line (`NtQueryInformationProcess`, `ProcessCommandLineInformation`,
+opened with only `PROCESS_QUERY_LIMITED_INFORMATION`) every 4.4 ms. It
+reported only whether the test password was present, never the text.
+
+| Run | Process lifetime | Password readable |
+|---|---|---|
+| Mount, success | 1.55 s | from the first poll to the last: **1.53 s** |
+| Mount, wrong password | 12.76 s | **12.75 s** |
+| Dismount (`/d`, no `/p`) | 0.26 s | n/a |
+
+- **The password is readable for the whole life of the process**, by any
+  program running as the user, with the least access right there is. A failed
+  mount (wrong password) exposes it longest, because of the key derivation.
+- **Persistence.** On this PC nothing records command lines: process-creation
+  auditing with command lines
+  (`ProcessCreationIncludeCmdLine_Enabled`) isn't set, and there is no Sysmon.
+  On a PC where either is on, or with an EDR agent, the password is written
+  to a log that outlives the mount. Launch Deck can't detect or prevent that.
+
+**Alternatives tried.**
+
+| Route | Result |
+|---|---|
+| Keyfile-only container (empty password plus a keyfile), mounted with `/k <file> /tryemptypass y /q /s` and no `/p` | exit 0 in 1.35 s, unattended, no secret on the command line. The keyfile must be a readable file on disk. |
+| **The same, with the keyfile path a named pipe** (`/k \\.\pipe\<name>`) | **exit 0 in 1.60 s.** VeraCrypt opened the pipe once and read the 64-byte key, and the pipe server saw that the client PID was the `VeraCrypt.exe` it had just started. The key touched neither the disk nor a command line. |
+
+Not tried: whether 1.26 also reads a pipe keyfile (it isn't installed);
+keyfiles on a TrueCrypt-mode volume; mounting through the VeraCrypt driver's
+own interface (`DeviceIoControl`), which avoids `VeraCrypt.exe` altogether
+but ties Launch Deck to the driver's structure layout per version.
+
+**Options for the owner.**
+
+1. **Keep `/p`** (the current design). The exposure above is documented, the
+   process is waited on, and the logged command line is redacted. Works with
+   every existing volume.
+2. **Pipe keyfile where the volume allows it, `/p` otherwise.** A volume the
+   user switches to "empty password + keyfile" (VeraCrypt → Volume → Change
+   password, once per volume) gets its keyfile stored in the vault. Launch
+   Deck serves it over a one-time pipe with a random name, created
+   first-instance-only with a current-user-only DACL, and answers only the
+   `VeraCrypt.exe` it started (client PID check). Volumes that keep a
+   password still use `/p`.
+3. **Keyfile volumes only.** As 2, without the `/p` fallback. Every existing
+   volume must be switched first.
+
+**Recommendation:** option 2. It removes the exposure wherever the user opts
+in, and changes nothing for the volumes they don't touch.

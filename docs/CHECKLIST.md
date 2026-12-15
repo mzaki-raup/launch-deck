@@ -37,7 +37,7 @@ Last updated: 2026-12-13
 | Command line and `--self-test` | Completed | FEAT-0004: parser tests and six tests through the real exe; release exe checked in a PowerShell tab (`--version`, `--self-test`, an unknown option) |
 | Tray icon and single instance | In-Progress | FEAT-0005: menu, Pause All, Open Settings and Exit checked by hand; second launch hands over; idle 2.20 MB private / 0.0 ms CPU in 60 s; lock and unlock logged; **not made:** sleep and resume, and a real dead-icon removal (Explorer here drops a killed run's icon itself) |
 | Spike: VeraCrypt non-elevated mount | Completed | FEAT-0006, ADR-023: installed VeraCrypt mounts unelevated with 0 UAC prompts and real exit codes; helper task dropped; question 15 answered (installed 1.25.9). 1.26 rejects `/tc`, 1.25.9 accepts it. **Not made, deferred by the owner to FEAT-0015 (M1):** a real TrueCrypt volume mounted with `/tc`; also not made: a cold start after a reboot |
-| Spike: `/p` password exposure | Pending | FEAT-0007 |
+| Spike: `/p` password exposure | In-Progress | FEAT-0007, ADR-024 (Proposed): `/p` readable for the whole run (1.5 s mount, 12.8 s wrong password); a keyfile served over a named pipe mounts with no secret on the command line; waiting on the owner's choice. **Not made:** what VeraCrypt 1.26 offers (not installed) |
 | Spike: shares with saved credentials | Pending | FEAT-0008 |
 | Spike: `notify` on SMB | Pending | FEAT-0009 |
 | Spike: mouse hook and `SendInput` | Pending | FEAT-0010 |
