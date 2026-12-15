@@ -28,6 +28,7 @@ ADR-017 is **Superseded** by ADR-020, because it misread the answer to Q2, and
 ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
+ADR-030 (vault format 1 and its KDF) is **Proposed**, waiting for the owner.
 
 ---
 
@@ -1020,3 +1021,54 @@ five-field expressions (lists, ranges, steps, month and day names) on top of
   ends, and every field form.
 - Each crate is added in the item that first needs it, and `cargo deny check`
   runs in the gate every time.
+
+---
+
+## ADR-030 · Vault format 1 and its KDF parameters
+
+**Status:** Proposed (2026-12-16, FEAT-0019) · **Milestone:** M1
+
+**Context.** ADR-005 chose Argon2id and XChaCha20-Poly1305 with a wrapped vault
+key, and left the parameters to be tuned in M1. The rules ask for an ADR for
+every crypto parameter and format. `docs/specs/vault.md` holds the full
+layout.
+
+**Decision.**
+- **The format.** Format 1 is a fixed 208-byte header followed by the body,
+  as `docs/specs/vault.md` §4.2 lays it out.
+  - The header has two wrap slots: one for the password, and one for an
+    optional recovery key, which is a random 32-byte KEK, shown once and
+    never stored.
+  - The password wrap authenticates the KDF id, the KDF parameters and the
+    salt, but not the flags byte, so adding a recovery key never needs the
+    password KEK again.
+  - The body authenticates the whole header.
+- **The KDF for new vaults.** Argon2id with 256 MiB, 4 passes and 1 lane.
+  - On the owner's PC (i7-1360P) that took 0.49 s, inside DESIGN §6.1's
+    0.5–1 s target. ADR-005's starting point (64 MiB, 3 passes) took 0.10 s.
+  - Unlock briefly peaks at about 270 MB, which is freed straight after. It's
+    not idle memory (DESIGN §15).
+  - The crate's `zeroize` feature wipes the working memory.
+- **Bounds at open,** before the KDF runs: memory 19 MiB to 1 GiB, passes 1
+  to 10, lanes 1 to 4. Tests and `--self-test` use the minimum through the
+  same checked constructor.
+- **The body is TOML.** The parser's own string copies aren't zeroized; that
+  residue is accepted. There's no length padding, so the body's size hints at
+  the number of entries. Keyfile bytes are stored as base64, up to 1 MiB.
+- **Nonces.** Each nonce is 24 random bytes. A fresh one is used for every
+  seal, and a wrap that isn't re-sealed is copied byte for byte.
+
+**Alternatives considered.**
+- 64 MiB with 3 passes: 0.1 s, which is weaker than the time budget allows.
+- A binary body with no copies: it closes the residue, but it's a second
+  format to maintain.
+- Padding the body to a fixed size: it hides the entry count, which is
+  little gain for a local file.
+
+**Consequences.**
+- A change to the layout, a seal's associated data or the body's required
+  fields means format 2.
+- A slower PC takes longer to unlock: about 1–2 s on a machine a third as
+  fast. A password change re-writes a vault with the parameters current at
+  that time.
+- The committed fixture vault pins format 1 in the tests.

@@ -400,7 +400,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Notes:** Done 2026-12-15. The M1 fields are pinned in `docs/specs/jobs.md`, written first. Following DESIGN §4.1 and §7, a share is `kind = "mount"` with `target = "share"` and a script is `kind = "macro.script"`. Later kinds (`sync`, `macro.input`, `macro.keepawake`) and triggers (`realtime`, `hotkey`, `on_event`) are refused with the milestone that adds them, never dropped. Errors found after parsing (an unknown or duplicate id, a cycle, a misspelt path token, a field of another kind) carry the line and column through `toml::Spanned`. Path tokens are checked at load, and `paths::expand` (tested) turns them into paths. Nothing calls it yet: filling the token values, `{DESKTOP}` included, is a box in FEAT-0024. A cycle through `depends_on` and `after` triggers is refused, because an `after` loop would re-run forever. Only the retry delay is per job; the counts stay fixed (DESIGN §4.4). Schedule strings are only checked for being non-empty; FEAT-0023 parses them. `config.toml` loading was already M0's; its syntax and type errors name the file, line and column (column now asserted). One exception: an unknown category in `[log.levels]` is found by the app after parsing and names the file but not the line; `[retry]` and `[vault]` belong to their items. Ids aren't generated here: the settings app does that (M3). No new crate was needed. App check on `./tmp-data` with made-up paths: three jobs load in `--self-test` and in the agent's log ("3 jobs"); a cycle fails both with `jobs.toml, line 30, column 15: depends_on makes a cycle: j-mount → j-share → j-script → j-mount`.
 
 ### FEAT-0019 · The vault format and crypto
-- **State:** Pending · **Spec:** docs/DESIGN.md §6 · docs/specs/vault.md (written first) · ADR-005 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §6 · docs/specs/vault.md (written first) · ADR-005 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0017
 - [ ] `docs/specs/vault.md` first: the byte layout, KDF parameters, nonce rules and format version, reviewed by the owner before any code
@@ -412,7 +412,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — `--self-test` round-trips a vault in memory; a vault created on disk unlocks after a restart
 - [ ] Docs: docs/specs/vault.md · DESIGN §6 · CHANGELOG · CHECKLIST
-- **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code.
+- **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code. 2026-12-16: `docs/specs/vault.md` drafted with ADR-030 (Proposed) and ROADMAP Q16–Q19, waiting for the owner's review; no vault code yet. Argon2id timed on the owner's PC (i7-1360P, release build): 64 MiB × 3 passes 0.10 s, 256 MiB × 4 passes 0.49 s, 19 MiB × 1 pass 0.01 s.
 
 ### FEAT-0020 · Unlock on this PC (DPAPI), the unlock window and auto-lock
 - **State:** Pending · **Spec:** docs/DESIGN.md §6 · ADR-016 · **Milestone:** M1

@@ -240,8 +240,10 @@ All of it lives in `launchdeck-platform-win` (§17).
 
 ### 6.1 Format and crypto
 
+The byte layout, the seals, save and recovery, and the tests are in [docs/specs/vault.md](specs/vault.md).
+
 - One file, `LaunchDeckData\vault\vault.ldv`, plus `vault.ldv.bak` (the previous good version).
-- Header (plain): magic `LDVAULT`, format version, KDF id and parameters (Argon2id, default **m = 64 MiB, t = 3, p = 1**, tuned in M1 to take ~0.5–1 s on the target machine), 16-byte salt, the **wrapped vault key** with its own 24-byte **wrap nonce**, and the 24-byte **body nonce**.
+- Header (plain): magic `LDVAULT`, format version, KDF id and parameters (Argon2id; for new vaults **m = 256 MiB, t = 4, p = 1**, 0.49 s on the owner's PC, ADR-030 (Proposed); 64 MiB with 3 passes was the starting point and took 0.1 s), 16-byte salt, the **wrapped vault key** with its own 24-byte **wrap nonce**, and the 24-byte **body nonce**.
 - Body: the entries as TOML, encrypted with **XChaCha20-Poly1305** under the vault key; the whole header is the body's associated data, so tampering with any header field (KDF parameters included) fails authentication.
 - Key hierarchy: master password → Argon2id → **key-encryption key** → unwraps (XChaCha20-Poly1305, wrap nonce) a random 256-bit **vault key**. Changing the master password changes the salt and the wrapped key, so the header changes and the body is re-encrypted with a fresh body nonce in the same save — cheap at vault size. The optional DPAPI unlock (§6.2) is a second wrapping of the same vault key, stored outside the header so it can be added or removed per PC.
 - Every save writes fresh nonces, writes `vault.ldv.tmp`, flushes, renames over `vault.ldv`, keeping the old file as `.bak`.

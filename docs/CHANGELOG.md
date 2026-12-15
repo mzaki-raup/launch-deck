@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Vault spec drafted for review (FEAT-0019): `docs/specs/vault.md`, ADR-030 (Proposed: format 1, Argon2id 256 MiB × 4 passes) and ROADMAP questions 16–19
 - `jobs.toml` loads (FEAT-0018): mount, share and script jobs with triggers, conditions, retry and `depends_on`; every error names the file, line and column, including a cycle, a missing dependency and a misspelt path token; `--self-test` checks it and the agent refuses a broken one. Schema in `docs/specs/jobs.md`
 - ADR-029 (M1's dependencies, an own cron parser on `jiff`) accepted by the owner
 - ADR-029 drafted (Proposed, FEAT-0017): M1's dependencies with versions and licences; cron expressions get an own parser on `jiff` instead of `croner`, which pulls in the unmaintained `chrono`
