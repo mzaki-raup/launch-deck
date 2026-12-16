@@ -99,6 +99,7 @@ an entry here once a spike or a bug actually shows the symptom.
 ## Vault and Secrets
 - **A struct with `ZeroizeOnDrop` can't use `..Default::default()`.** It implements `Drop`, so struct-update syntax is error E0509. Build it from `default()` and assign the fields one by one.
 - **Don't put the flags byte in a key wrap's associated data.** Adding a recovery key flips it, and re-sealing the password wrap needs the password KEK, which a DPAPI unlock never has. The body's seal covers the whole header anyway (docs/specs/vault.md §4.2).
+- **Build a changed vault header aside and swap it in only when every step worked.** `rewrap_password` set the salt and KDF parameters before deriving the key; a failed derive left them in memory, and the next save wrote a vault no credential opened, then a second save pushed the good copy out of `.bak`.
 - **A `toml` parse error quotes the text around it.** In the decrypted vault body that's a secret, so keep only the line number.
 
 ## Secure Mounts and Network Shares
@@ -132,7 +133,8 @@ an entry here once a spike or a bug actually shows the symptom.
 
 ## Testing
 - **A flaky test is a failure you have not localised yet.** The first red run was the honest one.
-- **Keep the gate's output in a file, not `/dev/null`.** A test step that failed once and then passed eight times couldn't be explained, because its output was thrown away. Run each step with its output in the scratchpad and keep it until the commit.
+- **Never assert that a short byte string is absent from ciphertext.** The vault's leak test looked for the 2-byte ids `c1` and `t1` in a kilobyte of random bytes, and failed 11 times in 200 runs. Look for markers of 6 bytes or more.
+- **Keep the gate's output in a file, not `/dev/null`.** The run that showed that flake threw its output away, and finding it took 200 targeted runs. Keep each step's output in the scratchpad until the commit.
 - **`cargo test --workspace` stops at the first failing test binary**, hiding every later one. Re-run with `--no-fail-fast` before reading the summary.
 - **A finding made with a broken tool is a finding about the tool.** A resize script that reused a variable (PowerShell ignores case) asked for 65,535-pixel windows and "found" a crash. Print what the tool actually did before reporting what the app did.
 - **A test's HTTP server that serves one connection at a time can time out the next request**, only sometimes, when the client holds a keep-alive connection. Serve each connection on its own thread. (Relevant to the updater's tests.)

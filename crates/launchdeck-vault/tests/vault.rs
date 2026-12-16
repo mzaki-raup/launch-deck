@@ -57,6 +57,19 @@ fn open(path: &Path, password: &str) -> Result<Vault, VaultError> {
     Vault::open(path, &Credential::Password(&pw(password)))
 }
 
+/// Opens a copy of the vault with the recovery key, so the original keeps
+/// its password (the recovery key always sets a new one, Q18).
+fn recover_copy(path: &Path, rk: &SecretString) -> Result<Vault, VaultError> {
+    let copy = path.with_file_name("recovered-copy.ldv");
+    std::fs::copy(path, &copy).expect("copy");
+    Vault::open_with_recovery_key(
+        &copy,
+        rk,
+        &pw("test-password-recovered-copy"),
+        KdfParams::MINIMUM,
+    )
+}
+
 #[test]
 fn round_trip_keeps_every_field() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -100,8 +113,13 @@ fn round_trip_keeps_every_field() {
 fn the_file_holds_no_secret_in_clear() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = saved(dir.path());
+    let mut v = open(&path, PASSWORD).expect("opens");
+    v.put(container("entry-id-leak-check")).expect("put");
+    v.save(&path).expect("save");
     let bytes = std::fs::read(&path).expect("read");
-    for secret in ["test-password", "sha512", "c1", "t1"] {
+    // Markers of 6 bytes or more only: a 2-byte string turns up by chance in
+    // a kilobyte of ciphertext about 1.5 % of the time (docs/GOTCHAS.md).
+    for secret in ["test-password", "sha512", "entry-id-leak-check", "LD_DRIVE"] {
         assert!(
             !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
             "a value is readable in the file"
@@ -216,7 +234,7 @@ fn changing_the_password_keeps_the_recovery_key_and_the_entries() {
             .len(),
         2
     );
-    let by_rk = Vault::open(&path, &Credential::RecoveryKey(&rk)).expect("recovery key");
+    let by_rk = recover_copy(&path, &rk).expect("recovery key");
     assert_eq!(by_rk.entries().len(), 2);
 }
 
@@ -237,12 +255,12 @@ fn adding_a_recovery_key_after_a_key_only_unlock_keeps_the_password() {
             .len(),
         2
     );
-    assert!(Vault::open(&path, &Credential::RecoveryKey(&pw(rk.shown()))).is_ok());
+    assert!(recover_copy(&path, &pw(rk.shown())).is_ok());
     let mut v = open(&path, PASSWORD).expect("opens");
     v.remove_recovery_key();
     v.save(&path).expect("save");
     assert!(matches!(
-        Vault::open(&path, &Credential::RecoveryKey(&pw(rk.shown()))),
+        recover_copy(&path, &pw(rk.shown())),
         Err(VaultError::NoRecoveryKey)
     ));
     assert!(open(&path, PASSWORD).is_ok());
@@ -268,7 +286,7 @@ fn the_recovery_key_forces_a_new_master_password() {
     v.save(&path).expect("save");
     let typed = pw(&rk.expose_secret().to_lowercase().replace('-', " "));
     assert!(matches!(
-        Vault::open(&path, &Credential::RecoveryKey(&pw("0000-0000"))),
+        recover_copy(&path, &pw("0000-0000")),
         Err(VaultError::WrongRecoveryKey)
     ));
     let v = Vault::open_with_recovery_key(
@@ -285,8 +303,53 @@ fn the_recovery_key_forces_a_new_master_password() {
     ));
     assert!(open(&path, "test-password-after-recovery").is_ok());
     assert!(
-        Vault::open(&path, &Credential::RecoveryKey(&rk)).is_ok(),
+        recover_copy(&path, &rk).is_ok(),
         "the recovery key still works"
+    );
+}
+
+#[test]
+fn a_failed_password_change_leaves_the_vault_as_it_was() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = saved(dir.path());
+    let mut v = open(&path, PASSWORD).expect("opens");
+    let out_of_bounds = KdfParams {
+        memory_kib: 8 * 1024,
+        passes: 1,
+        lanes: 1,
+    };
+    assert!(matches!(
+        v.change_password(&pw(PASSWORD), &pw("test-password-new"), out_of_bounds),
+        Err(VaultError::Kdf(_))
+    ));
+    assert_eq!(v.kdf(), KdfParams::MINIMUM);
+    v.put(token("t2")).expect("put");
+    v.save(&path).expect("save");
+    v.save(&path).expect("a second save replaces the .bak too");
+    assert_eq!(
+        open(&path, PASSWORD)
+            .expect("the old password still opens")
+            .entries()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn a_crash_mid_password_change_opens_with_the_old_password_from_bak() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = saved(dir.path());
+    let mut v = open(&path, PASSWORD).expect("opens");
+    v.change_password(&pw(PASSWORD), &pw("test-password-new"), KdfParams::MINIMUM)
+        .expect("change");
+    // Steps 1 and 2 of the save, then the crash.
+    std::fs::write(tmp_path(&path), v.to_bytes().expect("bytes")).expect("tmp");
+    std::fs::rename(&path, bak_path(&path)).expect("to bak");
+    let v = open(&path, PASSWORD).expect("the old password opens the .bak");
+    assert_eq!(v.entries().len(), 2);
+    assert!(
+        path.is_file() && bak_path(&path).is_file(),
+        "the .bak is copied, not moved"
     );
 }
 

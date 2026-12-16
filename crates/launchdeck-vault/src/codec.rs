@@ -83,6 +83,9 @@ pub(crate) fn base32_decode(text: &str) -> Option<zeroize::Zeroizing<[u8; 32]>> 
     let mut n = 0;
     let mut chars = 0;
     for c in text.chars() {
+        if !c.is_ascii() {
+            return None;
+        }
         let c = match c.to_ascii_uppercase() {
             ' ' | '-' => continue,
             'O' => '0',
@@ -102,7 +105,10 @@ pub(crate) fn base32_decode(text: &str) -> Option<zeroize::Zeroizing<[u8; 32]>> 
             n += 1;
         }
     }
-    (chars == 52 && n == 32).then_some(out)
+    // 52 characters carry 260 bits; the 4 spare ones must be zero, so one
+    // key has one spelling.
+    let spare_clear = acc & ((1 << bits) - 1) == 0;
+    (chars == 52 && n == 32 && spare_clear).then_some(out)
 }
 
 /// Seconds since 1970 → `YYYY-MM-DDTHH:MM:SSZ`.
@@ -172,6 +178,20 @@ mod tests {
         assert!(base32_decode(&shown[..shown.len() - 1]).is_none());
         assert!(base32_decode(&format!("{}0", shown.as_str())).is_none());
         assert!(base32_decode("U").is_none());
+        assert!(
+            base32_decode(&format!("Ł{}", &shown[1..])).is_none(),
+            "non-ASCII"
+        );
+        // The last character holds 1 data bit and 4 spare ones; a set spare
+        // bit would give the same key a second spelling.
+        let mut spare = shown.to_string();
+        let last = spare.pop().expect("last");
+        let v = CROCKFORD
+            .iter()
+            .position(|&b| b == last as u8)
+            .expect("digit");
+        spare.push(CROCKFORD[v ^ 1] as char);
+        assert!(base32_decode(&spare).is_none(), "spare bit set");
     }
 
     #[test]

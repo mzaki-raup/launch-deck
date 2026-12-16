@@ -11,13 +11,54 @@ use crate::entries::{self, Entry};
 use crate::header::{FLAG_RECOVERY, Header, KdfParams};
 use crate::{VaultError, codec};
 
-/// What opens a vault.
+/// What opens a vault. The recovery key isn't one: it opens a vault only
+/// through [`Vault::open_with_recovery_key`], which sets a new master password
+/// at once (Q18).
 pub enum Credential<'a> {
     Password(&'a SecretString),
-    /// A recovery key as the user typed it.
-    RecoveryKey(&'a SecretString),
     /// The vault key itself, from this PC's DPAPI wrap (FEAT-0020).
     VaultKey(&'a Zeroizing<[u8; 32]>),
+}
+
+/// Everything that unwraps the vault key, inside the crate.
+enum Unlock<'a> {
+    Password(&'a SecretString),
+    RecoveryKey(&'a SecretString),
+    VaultKey(&'a Zeroizing<[u8; 32]>),
+}
+
+impl<'a> From<&Credential<'a>> for Unlock<'a> {
+    fn from(c: &Credential<'a>) -> Self {
+        match *c {
+            Credential::Password(p) => Unlock::Password(p),
+            Credential::VaultKey(k) => Unlock::VaultKey(k),
+        }
+    }
+}
+
+/// Reads a vault file, refusing one over the size limit before reading it
+/// all (§4.2). `Ok(None)` when it doesn't exist.
+fn read_limited(path: &Path) -> Result<Option<Vec<u8>>, VaultError> {
+    use std::io::Read;
+    let read_err = |source| VaultError::Read {
+        path: path.display().to_string(),
+        source,
+    };
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(read_err(source)),
+    };
+    let mut bytes = Vec::new();
+    file.take(crate::header::MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_err)?;
+    Ok(Some(bytes))
+}
+
+/// Equal without an early exit, so the time taken says nothing.
+fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// A recovery key to show once (Q17). It has no `Debug`.
@@ -72,7 +113,7 @@ impl Vault {
     /// A new, empty vault in memory; nothing is written until [`Vault::save`].
     pub fn create(password: &SecretString, kdf: KdfParams) -> Result<Self, VaultError> {
         let key = crypto::random_key()?;
-        let mut header = Header {
+        let header = Header {
             kdf,
             flags: 0,
             salt: [0; 16],
@@ -82,7 +123,7 @@ impl Vault {
             rk_wrapped: [0; 48],
             body_nonce: [0; 24],
         };
-        rewrap_password(&mut header, &key, password, kdf)?;
+        let header = with_password(&header, &key, password, kdf)?;
         Ok(Self {
             key,
             header,
@@ -96,9 +137,13 @@ impl Vault {
         credential: &Credential,
         shown: &str,
     ) -> Result<Self, VaultError> {
+        Self::unlock_bytes(file, &credential.into(), shown)
+    }
+
+    fn unlock_bytes(file: &[u8], credential: &Unlock, shown: &str) -> Result<Self, VaultError> {
         let header = Header::parse(file, shown)?;
         let key = match credential {
-            Credential::Password(password) => {
+            Unlock::Password(password) => {
                 let kek = crypto::derive(password, &header.salt, header.kdf)?;
                 crypto::unwrap_key(
                     &kek,
@@ -108,7 +153,7 @@ impl Vault {
                 )
                 .ok_or(VaultError::WrongPassword)?
             }
-            Credential::RecoveryKey(typed) => {
+            Unlock::RecoveryKey(typed) => {
                 if !header.has_recovery() {
                     return Err(VaultError::NoRecoveryKey);
                 }
@@ -122,7 +167,7 @@ impl Vault {
                 )
                 .ok_or(VaultError::WrongRecoveryKey)?
             }
-            Credential::VaultKey(key) => Zeroizing::new(***key),
+            Unlock::VaultKey(key) => Zeroizing::new(***key),
         };
         let plain = crypto::open(
             &key,
@@ -133,7 +178,7 @@ impl Vault {
         .ok_or_else(|| match credential {
             // A key that didn't come from a wrap in this header can't be told
             // apart from a damaged body; say which it might be.
-            Credential::VaultKey(_) => VaultError::KeyDoesNotOpen,
+            Unlock::VaultKey(_) => VaultError::KeyDoesNotOpen,
             _ => VaultError::Damaged {
                 path: shown.to_string(),
             },
@@ -151,10 +196,12 @@ impl Vault {
 
     /// The whole file: the header, then the body under a fresh nonce.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, VaultError> {
-        self.header.body_nonce = crypto::random()?;
-        let header = self.header.to_bytes();
+        let mut next = self.header.clone();
+        next.body_nonce = crypto::random()?;
+        let header = next.to_bytes();
         let body = entries::body_to_toml(&self.entries)?;
-        let sealed = crypto::seal(&self.key, &self.header.body_nonce, body.as_bytes(), &header)?;
+        let sealed = crypto::seal(&self.key, &next.body_nonce, body.as_bytes(), &header)?;
+        self.header = next;
         let mut file = Vec::with_capacity(header.len() + sealed.len());
         file.extend_from_slice(&header);
         file.extend_from_slice(&sealed);
@@ -162,61 +209,66 @@ impl Vault {
     }
 
     /// Opens `path`. When it's missing (a crash mid-save, §4.6), tries
-    /// `.tmp` then `.bak`, and saves the first that opens back as `path`.
+    /// `.tmp` then `.bak` and puts the first that opens back as `path`.
     pub fn open(path: &Path, credential: &Credential) -> Result<Self, VaultError> {
-        match std::fs::read(path) {
-            Ok(file) => {
-                let shown = path.display().to_string();
-                Self::from_bytes(&file, credential, &shown).map_err(|e| match e {
-                    VaultError::Damaged { path } => VaultError::DamagedWithBackup {
-                        path,
-                        backup: bak_path(Path::new(&shown))
-                            .is_file()
-                            .then(|| bak_path(Path::new(&shown)).display().to_string()),
-                    },
-                    other => other,
-                })
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let mut last = None;
-                for candidate in [tmp_path(path), bak_path(path)] {
-                    let Ok(file) = std::fs::read(&candidate) else {
-                        continue;
-                    };
-                    match Self::from_bytes(&file, credential, &candidate.display().to_string()) {
-                        Ok(mut vault) => {
-                            vault.save(path)?;
-                            return Ok(vault);
-                        }
-                        // A wrong credential is wrong for both; say so rather than
-                        // "damaged".
-                        Err(e @ (VaultError::WrongPassword | VaultError::WrongRecoveryKey)) => {
-                            return Err(e);
-                        }
-                        Err(e) => last = Some(e),
-                    }
-                }
-                Err(last.unwrap_or(VaultError::Missing {
-                    path: path.display().to_string(),
-                }))
-            }
-            Err(source) => Err(VaultError::Read {
-                path: path.display().to_string(),
-                source,
-            }),
+        Self::open_as(path, &credential.into())
+    }
+
+    fn open_as(path: &Path, credential: &Unlock) -> Result<Self, VaultError> {
+        let shown = path.display().to_string();
+        if let Some(file) = read_limited(path)? {
+            return Self::unlock_bytes(&file, credential, &shown).map_err(|e| match e {
+                VaultError::Damaged { path: p } => VaultError::DamagedWithBackup {
+                    path: p,
+                    backup: bak_path(path)
+                        .is_file()
+                        .then(|| bak_path(path).display().to_string()),
+                },
+                other => other,
+            });
         }
+        let write_err = |source| VaultError::Write {
+            path: shown.clone(),
+            source,
+        };
+        let mut wrong = None;
+        let mut last = None;
+        for candidate in [tmp_path(path), bak_path(path)] {
+            let Some(file) = read_limited(&candidate)? else {
+                continue;
+            };
+            match Self::unlock_bytes(&file, credential, &candidate.display().to_string()) {
+                Ok(vault) => {
+                    // `.tmp` is moved into place as a save would have; `.bak` is
+                    // copied, so it stays as the backup.
+                    if candidate == tmp_path(path) {
+                        std::fs::rename(&candidate, path).map_err(write_err)?;
+                    } else {
+                        std::fs::copy(&candidate, path).map_err(write_err)?;
+                    }
+                    return Ok(vault);
+                }
+                Err(e @ (VaultError::WrongPassword | VaultError::WrongRecoveryKey)) => {
+                    wrong = Some(e);
+                }
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(wrong
+            .or(last)
+            .unwrap_or(VaultError::Missing { path: shown }))
     }
 
     /// Opens with the recovery key, sets a new master password and saves at
-    /// once (Q18).
+    /// once (Q18). This is the only way the recovery key opens a vault.
     pub fn open_with_recovery_key(
         path: &Path,
         recovery_key: &SecretString,
         new_password: &SecretString,
         kdf: KdfParams,
     ) -> Result<Self, VaultError> {
-        let mut vault = Self::open(path, &Credential::RecoveryKey(recovery_key))?;
-        rewrap_password(&mut vault.header, &vault.key, new_password, kdf)?;
+        let mut vault = Self::open_as(path, &Unlock::RecoveryKey(recovery_key))?;
+        vault.header = with_password(&vault.header, &vault.key, new_password, kdf)?;
         vault.save(path)?;
         Ok(vault)
     }
@@ -258,23 +310,24 @@ impl Vault {
             &self.header.password_aad(),
         )
         .ok_or(VaultError::WrongPassword)?;
-        if *unwrapped != *self.key {
+        if !same_key(&unwrapped, &self.key) {
             return Err(VaultError::WrongPassword);
         }
-        rewrap_password(&mut self.header, &self.key, new, kdf)
+        // Built aside and swapped in only when every step worked, so a failed
+        // change leaves the vault as it was.
+        self.header = with_password(&self.header, &self.key, new, kdf)?;
+        Ok(())
     }
 
     /// A new recovery key replaces any old one; the caller saves (§4.5).
     pub fn set_recovery_key(&mut self) -> Result<RecoveryKey, VaultError> {
         let rk = crypto::random_key()?;
-        self.header.rk_nonce = crypto::random()?;
-        self.header.rk_wrapped = crypto::wrap_key(
-            &rk,
-            &self.header.rk_nonce,
-            &self.key,
-            &Header::recovery_aad(),
-        )?;
-        self.header.flags |= FLAG_RECOVERY;
+        let mut next = self.header.clone();
+        next.rk_nonce = crypto::random()?;
+        next.rk_wrapped =
+            crypto::wrap_key(&rk, &next.rk_nonce, &self.key, &Header::recovery_aad())?;
+        next.flags |= FLAG_RECOVERY;
+        self.header = next;
         Ok(RecoveryKey(codec::base32_encode(&rk)))
     }
 
@@ -330,17 +383,19 @@ impl Vault {
     }
 }
 
-/// New salt and KDF parameters, and a fresh password wrap.
-fn rewrap_password(
-    header: &mut Header,
+/// A copy of `header` with new salt and KDF parameters and a fresh password
+/// wrap. The original is untouched if any step fails.
+fn with_password(
+    header: &Header,
     key: &Key,
     password: &SecretString,
     kdf: KdfParams,
-) -> Result<(), VaultError> {
-    header.kdf = kdf;
-    header.salt = crypto::random()?;
-    header.pw_nonce = crypto::random()?;
-    let kek = crypto::derive(password, &header.salt, kdf)?;
-    header.pw_wrapped = crypto::wrap_key(&kek, &header.pw_nonce, key, &header.password_aad())?;
-    Ok(())
+) -> Result<Header, VaultError> {
+    let mut next = header.clone();
+    next.kdf = kdf;
+    next.salt = crypto::random()?;
+    next.pw_nonce = crypto::random()?;
+    let kek = crypto::derive(password, &next.salt, kdf)?;
+    next.pw_wrapped = crypto::wrap_key(&kek, &next.pw_nonce, key, &next.password_aad())?;
+    Ok(next)
 }

@@ -14,7 +14,7 @@ fn main() {
             id: "fixture-container".into(),
             created: String::new(),
             changed: String::new(),
-            notes: Some(SecretString::from("test-notes-fixture")),
+            notes: Some(SecretString::from("test-password-fixture-notes")),
             kind: EntryKind::Container(Container {
                 volume: Some(r"{LD_DRIVE}\vaults\fixture.hc".into()),
                 password: Some(SecretString::from("test-password-fixture-container")),
@@ -38,6 +38,15 @@ fn main() {
         .expect("token");
     let bytes = vault.to_bytes().expect("bytes");
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format1.ldv");
+    // Never overwrite: a new fixture would hide a format change. Delete the
+    // old one by hand only when format 1 itself is meant to change.
+    if out.exists() {
+        eprintln!(
+            "{} exists; delete it first if you mean to replace it",
+            out.display()
+        );
+        std::process::exit(1);
+    }
     std::fs::write(&out, bytes).expect("write");
     println!("wrote {}", out.display());
 }

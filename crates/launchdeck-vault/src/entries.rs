@@ -205,9 +205,13 @@ pub(crate) fn body_from_toml(text: &str) -> Result<Vec<Entry>, VaultError> {
     // A toml error quotes the text around it, which could be a secret, so
     // only the line number is kept.
     let raw: RawBody = toml::from_str(text).map_err(|e| {
-        let line = e
-            .span()
-            .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let line = e.span().map(|s| {
+            text.as_bytes()[..s.start.min(text.len())]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1
+        });
         VaultError::Entry(match line {
             Some(l) => format!("the decrypted entries don't parse (line {l})"),
             None => "the decrypted entries don't parse".into(),

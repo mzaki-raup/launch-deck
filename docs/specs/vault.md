@@ -199,12 +199,16 @@ The body also holds the list of PCs this vault is remembered on (DESIGN
 
 **At open,** if `vault.ldv` is missing, which means a crash between steps 2
 and 3, the vault tries `vault.ldv.tmp` and then `vault.ldv.bak`. It uses the
-first one that authenticates, then saves it back as `vault.ldv`.
+first one that authenticates. A `.tmp` is renamed into place, as the save
+would have done; a `.bak` is copied, so it stays as the backup.
+- A crash during a password change leaves the new password in `.tmp` and the
+  old one in `.bak`. Whichever password the user types opens its own copy;
+  the old one undoes a change that never finished.
 
 **A `vault.ldv` that unwraps but whose body fails** is damaged, not a wrong
 password:
 - the open fails with "the vault file is damaged"
-- it offers `.bak`, naming its date
+- it offers `.bak`, naming its path
 - nothing is deleted
 
 **A wrong password and a tampered salt or KDF parameters** can't be told
@@ -253,8 +257,9 @@ apart. Both say "wrong password".
     environment variables
   - to the settings process, only after the user clicks **Show** (DESIGN
     §6.4)
-- **The only writes are the three files of §4.6.** A save never deletes
-  `.bak` before the new `vault.ldv` is in place.
+- **The only writes are the three files of §4.6.** A save never leaves fewer
+  than one good copy: `.bak` is replaced only by the file that was
+  `vault.ldv`, and `.tmp` is complete and flushed before either rename.
 
 ## 8. Failure and offline behaviour
 

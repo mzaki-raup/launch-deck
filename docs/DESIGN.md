@@ -246,7 +246,7 @@ The byte layout, the seals, save and recovery, and the tests are in [docs/specs/
 - Header (plain): magic `LDVAULT`, format version, KDF id and parameters (Argon2id; for new vaults **m = 256 MiB, t = 4, p = 1**, 0.49 s on the owner's PC, ADR-030; 64 MiB with 3 passes was the starting point and took 0.1 s), 16-byte salt, the **wrapped vault key** with its own 24-byte **wrap nonce**, and the 24-byte **body nonce**.
 - Body: the entries as TOML, encrypted with **XChaCha20-Poly1305** under the vault key; the whole header is the body's associated data, so tampering with any header field (KDF parameters included) fails authentication.
 - Key hierarchy: master password → Argon2id → **key-encryption key** → unwraps (XChaCha20-Poly1305, wrap nonce) a random 256-bit **vault key**. Changing the master password changes the salt and the wrapped key, so the header changes and the body is re-encrypted with a fresh body nonce in the same save — cheap at vault size. The optional DPAPI unlock (§6.2) is a second wrapping of the same vault key, stored outside the header so it can be added or removed per PC.
-- Every save writes fresh nonces, writes `vault.ldv.tmp`, flushes, renames over `vault.ldv`, keeping the old file as `.bak`.
+- Every save seals the body under a fresh nonce, writes `vault.ldv.tmp`, flushes, renames over `vault.ldv`, keeping the old file as `.bak`; a key wrap gets a fresh nonce whenever it is re-sealed and is otherwise copied unchanged ([docs/specs/vault.md §4.2](specs/vault.md)).
 
 ### 6.2 Unlocking ✔ Decided (Q1)
 
