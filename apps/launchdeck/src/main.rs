@@ -224,18 +224,8 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
     };
     println!("self-test: config ok (format {})", config.format);
 
-    begin("jobs");
-    match jobs::load(dd.root()) {
-        Ok(j) => println!("self-test: jobs ok ({} jobs)", j.jobs.len()),
-        Err(e) => return fail("jobs", &e),
-    }
-
-    begin("vault");
-    match vault_round_trip() {
-        Ok(()) => println!("self-test: vault ok (round trip in memory)"),
-        Err(e) => return fail("vault", &e),
-    }
-
+    // Logging is up before any secret is handled, so the secret-leak test
+    // (FEAT-0021) sees whatever the checks below would log.
     begin("logging");
     let handle = match start_logging(&exe, &dd, &config) {
         Ok(h) => h,
@@ -250,6 +240,18 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
         Ok(text) if text.contains(&marker) => println!("self-test: logging ok"),
         Ok(_) => return fail("logging", &"the test line is not in activity.log"),
         Err(e) => return fail("logging", &e),
+    }
+
+    begin("jobs");
+    match jobs::load(dd.root()) {
+        Ok(j) => println!("self-test: jobs ok ({} jobs)", j.jobs.len()),
+        Err(e) => return fail("jobs", &e),
+    }
+
+    begin("vault");
+    match vault_round_trip() {
+        Ok(()) => println!("self-test: vault ok (round trip in memory)"),
+        Err(e) => return fail("vault", &e),
     }
 
     println!("self-test: passed");
@@ -289,8 +291,10 @@ fn vault_round_trip() -> anyhow::Result<()> {
         bail!("the entry didn't read back");
     }
     let wrong = SecretString::from("test-password-self-test-wrong");
-    if Vault::from_bytes(&bytes, &Credential::Password(&wrong), "the self-test vault").is_ok() {
-        bail!("a wrong password opened the vault");
+    match Vault::from_bytes(&bytes, &Credential::Password(&wrong), "the self-test vault") {
+        Ok(_) => bail!("a wrong password opened the vault"),
+        // Logged, so the leak test covers a real error path.
+        Err(e) => tracing::debug!(target: "vault", "self-test: a wrong password was refused: {e}"),
     }
     Ok(())
 }

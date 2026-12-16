@@ -36,7 +36,9 @@ the two would fight.
 
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- `cargo test --workspace --locked`
+- `cargo test --workspace --locked`, which includes the secret-leak test
+  (`apps/launchdeck/tests/secret_leak.rs`, DESIGN §18): any `test-password-`
+  fixture found in the self-test's data folder, crash report or output fails it
 - `cargo deny check`
 - a release build, then `scripts/smoke-test.ps1`
 

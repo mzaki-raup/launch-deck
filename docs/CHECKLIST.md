@@ -59,7 +59,7 @@ Last updated: 2026-12-13
 | Startup sequence, journal, Start with Windows | Pending |FEAT-0029 |
 | Supervisor and safe mode | Pending |FEAT-0030 |
 | Error digest and notifications | Pending |FEAT-0031 |
-| Secret-leak test, perf-smoke in CI | Pending |FEAT-0021, FEAT-0032 |
+| Secret-leak test, perf-smoke in CI | In-Progress |FEAT-0021, FEAT-0032 |
 
 ## M2 — Sync engine
 > **Exit criteria:** to be confirmed when M2 starts.
