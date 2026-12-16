@@ -37,6 +37,8 @@ pub struct Config {
     pub log: LogSettings,
     #[serde(default)]
     pub vault: VaultSettings,
+    #[serde(default)]
+    pub ui: UiSettings,
 }
 
 impl Default for Config {
@@ -45,8 +47,28 @@ impl Default for Config {
             format: FORMAT,
             log: LogSettings::default(),
             vault: VaultSettings::default(),
+            ui: UiSettings::default(),
         }
     }
+}
+
+/// `[ui]` (DESIGN §5.5, §10.3; Q25).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiSettings {
+    /// The vault windows' and the tray menu's colours.
+    #[serde(default)]
+    pub theme: Theme,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// Follows Windows' app mode.
+    System,
 }
 
 /// `[vault]` (DESIGN §6.2, §10.3; Q20–Q22).
@@ -232,6 +254,26 @@ mod tests {
         let err = parse("[vault]\nauto_lock_idle = \"15\"\n", "config.toml").expect_err("no unit");
         assert!(err.to_string().contains("line 2"), "{err}");
         assert!(parse("[vault]\nunlock = \"always\"\n", "config.toml").is_err());
+    }
+
+    #[test]
+    fn the_theme_is_dark_unless_set() {
+        assert_eq!(
+            parse("", "config.toml").expect("empty").ui.theme,
+            Theme::Dark
+        );
+        for (text, theme) in [
+            ("light", Theme::Light),
+            ("system", Theme::System),
+            ("dark", Theme::Dark),
+        ] {
+            let config =
+                parse(&format!("[ui]\ntheme = \"{text}\"\n"), "config.toml").expect("parses");
+            assert_eq!(config.ui.theme, theme);
+        }
+        let err = parse("[ui]\ntheme = \"blue\"\n", r"D:\x\config.toml").expect_err("unknown");
+        assert!(err.to_string().contains(r"D:\x\config.toml"), "{err}");
+        assert!(err.to_string().contains("line 2"), "{err}");
     }
 
     #[test]

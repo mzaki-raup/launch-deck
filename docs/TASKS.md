@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0034
+Features : FEAT-0035
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -606,6 +606,21 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — add a test container entry (test password fixture, test keyfile), restart, and the entry is there
 - [ ] Docs: DESIGN §3 · §6.2 · CHANGELOG · CHECKLIST
+
+### FEAT-0034 · Dark, Light and System themes for the vault windows and the tray menu
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.5 · §10.3 · ROADMAP Q25 · ADR-032 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0020
+- [x] `[ui] theme = "dark" | "light" | "system"` in `config.toml`, **dark** by default; an unknown value is a config error naming the file
+- [x] Dark: the vault windows get a dark title bar (DWM), dark background, labels, fields and checkbox text, and owner-drawn buttons; the tray menu's items are owner-drawn on a dark background
+- [ ] Light keeps Windows' own look; High Contrast always keeps Windows' colours, whatever the setting
+- [x] System follows Windows' app mode, read at start and again on `WM_SETTINGCHANGE`, without polling; open windows change with it
+- [x] Only documented Win32 calls (Q25); the theme is a UI-thread setting with no Win32 call inside a state closure
+- [x] Test: the setting parses with its default; the choice resolves to dark or Windows' look for each setting, app mode and High Contrast
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — each theme on the create, unlock and recovery-key windows and on the tray menu (greyed and ticked items too); `system` follows a switch in Windows Settings while a window is open; 150 % DPI
+- [ ] Docs: DESIGN §5.5 · §10.3 · ROADMAP Q25 · ADR-032 · CHANGELOG · CHECKLIST
+- **Notes:** Asked for by the owner on 2026-12-16 while FEAT-0020 was open; not on the M1 roadmap list, filed under M1 on the same branch at the owner's choice. The settings app (M3) will offer the same setting as a dropdown. **Checked so far, 2026-12-16, debug build on fresh scratch folders (the same `jobs.toml` as `tmp-data`, so the create window opens at start):** `dark` (the default) gave a dark title bar, background, labels, fields and checkboxes, owner-drawn Create and Cancel with the accent border on Create, and the mismatch line in light text; the recovery-key window was dark, with Done greyed until the box was ticked. `light` looked exactly like Windows' own window. `system` came out dark with Windows in dark app mode (logged `theme System: dark`). The first dark run showed the fields and checkboxes vanish after a moment: the window lacked `WS_CLIPCHILDREN`, so the background fill covered them; fixed. Gate green after the fix (106 tests). After the advisor's check: menu items are inserted with `InsertMenuItemW` and keep their text while owner-drawn (a new test reads all six labels back from the dark menu), and the button type changes through `BM_SETSTYLE`; gate green again (107 tests), the dark window drew correctly again, and Enter with Cancel focused (checked: focus id 2, still `BS_OWNERDRAW`) closed the window instead of submitting. **With the owner, 2026-12-16, `tmp-data` with `theme = "system"` (Windows dark):** the log shows Pause All (`pause all: true`), Lock Vault (`vault locked: Lock Vault chosen`), Open Settings and Exit all chosen from the drawn menu, and the agent stopped; no unlock line, so Unlock Vault… with the password was not reached; the owner reported that the dark menu (separator, hover, the Pause All tick, greyed items) and the switch of an open window to Light and back all looked right. **Not yet checked:** High Contrast (so the Light/High Contrast box stays open), 150 %/200 % DPI, and Unlock Vault… with the password after a tray lock (FEAT-0020's open check).
 
 ### FEAT-0015 · Check: a real TrueCrypt volume mounts with `/tc` under installed VeraCrypt 1.25.9
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.3 · ADR-023 · **Milestone:** M1

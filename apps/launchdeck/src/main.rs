@@ -10,11 +10,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
-use launchdeck_core::config::{self, Config, LogLevel};
+use launchdeck_core::config::{self, Config, LogLevel, Theme};
 use launchdeck_core::data_dir::{self, DataDir};
 use launchdeck_core::jobs;
 use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
+use launchdeck_platform_win::theme::{self, ThemeChoice};
 use launchdeck_platform_win::tray::{self, TrayOptions, UiEvent};
 use tracing_subscriber::filter::LevelFilter;
 use vault_ui::{LockReason, VaultUi};
@@ -112,6 +113,16 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     };
     // Before the first window, so the vault windows are sharp at any scale.
     tray::set_dpi_aware();
+    let choice = match started.config.ui.theme {
+        Theme::Dark => ThemeChoice::Dark,
+        Theme::Light => ThemeChoice::Light,
+        Theme::System => ThemeChoice::System,
+    };
+    let dark = theme::set_choice(choice);
+    tracing::info!(
+        "theme {choice:?}: {}",
+        if dark { "dark" } else { "Windows' own look" }
+    );
     let mut vault = VaultUi::new(
         &started.dd.join("vault"),
         started.config.vault.clone(),

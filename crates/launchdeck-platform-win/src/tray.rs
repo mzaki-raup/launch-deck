@@ -17,14 +17,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
+    FillRect, GetDC, GetTextExtentPoint32W, HFONT, HGDIOBJ, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED,
+    ODT_MENU,
+};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    SystemParametersInfoForDpi,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
@@ -32,18 +42,21 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CREATESTRUCTW, CheckMenuItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, FindWindowW, GA_ROOT, GWLP_USERDATA, GetAncestor,
-    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU, IDI_APPLICATION,
-    IMAGE_ICON, IsDialogMessageW, IsWindow, KillTimer, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
-    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_CREATE,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER,
+    CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+    DispatchMessageW, FindWindowW, GA_ROOT, GWLP_USERDATA, GetAncestor, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON,
+    InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
+    MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_ENABLED, MFS_GRAYED,
+    MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
+    MIIM_STRING, MIM_BACKGROUND, MSG, MessageBoxW, NONCLIENTMETRICSW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+    SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowLongPtrW,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_LBUTTONDBLCLK, WM_MEASUREITEM,
+    WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
     WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 /// The hidden window's class; a second launch finds the first by it.
 const WINDOW_CLASS: PCWSTR = w!("LaunchDeckAgentWindow");
@@ -69,7 +82,23 @@ thread_local! {
     /// so the state is never borrowed twice and the agent is never re-entered.
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static PENDING: RefCell<VecDeque<(u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
+    /// The menu's font while a dark menu is open (ADR-032).
+    static MENU_FONT: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
 }
+
+/// The menu's labels. A dark menu is owner-drawn, and an item's data is its
+/// label's index here; 0 is the separator.
+const LABELS: [&str; 7] = [
+    "",
+    "Open Settings",
+    "Pause All",
+    "Create Vault…",
+    "Unlock Vault…",
+    "Lock Vault",
+    "Exit",
+];
+/// The check-mark column of a dark menu, in DIPs.
+const MENU_CHECK_COLUMN: i32 = 28;
 
 const MENU_OPEN_SETTINGS: usize = 1;
 const MENU_PAUSE_ALL: usize = 2;
@@ -438,6 +467,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         show_settings_placeholder(hwnd);
         return LRESULT(0);
     }
+    // Theme messages touch no state, so they run even while a handler is
+    // busy: the menu's own loop sends the owner-draw ones.
+    match msg {
+        WM_SETTINGCHANGE => {
+            // Windows' app mode or High Contrast may have changed.
+            if crate::theme::refresh() {
+                crate::vault_window::retheme_all();
+            }
+        }
+        WM_MEASUREITEM => {
+            // SAFETY: for WM_MEASUREITEM, lparam is a MEASUREITEMSTRUCT for
+            // this call.
+            let item = unsafe { &mut *(lparam.0 as *mut MEASUREITEMSTRUCT) };
+            if item.CtlType == ODT_MENU {
+                measure_menu_item(hwnd, item);
+                return LRESULT(1);
+            }
+        }
+        WM_DRAWITEM => {
+            // SAFETY: for WM_DRAWITEM, lparam is a DRAWITEMSTRUCT for this call.
+            let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            if item.CtlType == ODT_MENU {
+                draw_menu_item(hwnd, item);
+                return LRESULT(1);
+            }
+        }
+        _ => {}
+    }
     let taskbar_created = TASKBAR_CREATED.load(Ordering::Relaxed);
     let ours = matches!(
         msg,
@@ -593,9 +650,13 @@ fn show_settings_placeholder(hwnd: HWND) {
 }
 
 fn show_menu(hwnd: HWND, state: &mut State) {
-    let Some(menu) = build_menu(state.paused, state.ui.vault.get()) else {
+    let dark = crate::theme::is_dark();
+    let Some(menu) = build_menu(state.paused, state.ui.vault.get(), dark) else {
         return;
     };
+    if dark {
+        MENU_FONT.set(menu_font(hwnd));
+    }
     let mut at = POINT::default();
     // SAFETY: the classic tray-menu sequence: our window comes forward so the
     // menu closes when focus leaves, the menu returns the chosen id, and a
@@ -616,6 +677,11 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         let _ = DestroyMenu(menu);
         id.0 as usize
     };
+    let font = MENU_FONT.replace(HFONT::default());
+    if !font.is_invalid() {
+        // SAFETY: the menu is gone, so nothing draws with its font any more.
+        let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
+    }
     match chosen {
         MENU_OPEN_SETTINGS => open_settings(hwnd, state),
         MENU_PAUSE_ALL => {
@@ -637,27 +703,239 @@ fn show_menu(hwnd: HWND, state: &mut State) {
     }
 }
 
-fn build_menu(paused: bool, vault: VaultMenu) -> Option<HMENU> {
-    let (unlock_label, unlock_flags, lock_flags) = match vault {
-        VaultMenu::Missing => (w!("Create Vault…"), MF_STRING, MF_STRING | MF_GRAYED),
-        VaultMenu::Locked => (w!("Unlock Vault…"), MF_STRING, MF_STRING | MF_GRAYED),
-        VaultMenu::Unlocked => (w!("Unlock Vault…"), MF_STRING | MF_GRAYED, MF_STRING),
+fn build_menu(paused: bool, vault: VaultMenu, dark: bool) -> Option<HMENU> {
+    // (greyed, id, index into LABELS); index 0 is the separator.
+    let (unlock, unlock_greyed, lock_greyed) = match vault {
+        VaultMenu::Missing => (3, false, true),
+        VaultMenu::Locked => (4, false, true),
+        VaultMenu::Unlocked => (4, true, false),
     };
-    // SAFETY: a new popup menu of string items and separators; the caller
-    // destroys it.
+    let items = [
+        (false, MENU_OPEN_SETTINGS, 1),
+        (false, MENU_PAUSE_ALL, 2),
+        (unlock_greyed, MENU_UNLOCK_VAULT, unlock),
+        (lock_greyed, MENU_LOCK_VAULT, 5),
+        (false, 0, 0),
+        (false, MENU_EXIT, 6),
+    ];
+    // SAFETY: a new popup menu; each item is inserted from a complete
+    // MENUITEMINFOW whose label buffer outlives the call (the menu copies it).
+    // The caller destroys the menu.
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        AppendMenuW(menu, MF_STRING, MENU_OPEN_SETTINGS, w!("Open Settings")).ok()?;
-        AppendMenuW(menu, MF_STRING, MENU_PAUSE_ALL, w!("Pause All")).ok()?;
-        CheckMenuItem(
-            menu,
-            MENU_PAUSE_ALL as u32,
-            (if paused { MF_CHECKED } else { MF_UNCHECKED }).0,
-        );
-        AppendMenuW(menu, unlock_flags, MENU_UNLOCK_VAULT, unlock_label).ok()?;
-        AppendMenuW(menu, lock_flags, MENU_LOCK_VAULT, w!("Lock Vault")).ok()?;
-        AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()).ok()?;
-        AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Exit")).ok()?;
+        for (position, (greyed, id, label)) in items.into_iter().enumerate() {
+            // Every item keeps its text, owner-drawn or not, so a screen
+            // reader can name it (ADR-032). The data is the label's index.
+            let mut text: Vec<u16> = LABELS[label].encode_utf16().chain([0]).collect();
+            let mut kind = if label == 0 {
+                MFT_SEPARATOR
+            } else {
+                MFT_STRING
+            };
+            if dark {
+                kind |= MFT_OWNERDRAW;
+            }
+            let mut state = if greyed { MFS_GRAYED } else { MFS_ENABLED };
+            if id == MENU_PAUSE_ALL && paused {
+                state |= MFS_CHECKED;
+            }
+            let item = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_STRING,
+                fType: kind,
+                fState: state,
+                wID: id as u32,
+                dwItemData: label,
+                dwTypeData: PWSTR(text.as_mut_ptr()),
+                ..Default::default()
+            };
+            InsertMenuItemW(menu, position as u32, true, &item).ok()?;
+        }
+        if dark {
+            let info = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND,
+                hbrBack: crate::theme::brushes().background,
+                ..Default::default()
+            };
+            let _ = SetMenuInfo(menu, &info);
+        }
         Some(menu)
+    }
+}
+
+/// Windows' menu font for the tray window's DPI.
+fn menu_font(hwnd: HWND) -> HFONT {
+    // SAFETY: our own window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let mut metrics = NONCLIENTMETRICSW {
+        cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the struct is sized as the call expects; the font is deleted
+    // after the menu closes.
+    unsafe {
+        if SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS.0,
+            metrics.cbSize,
+            Some((&mut metrics as *mut NONCLIENTMETRICSW).cast()),
+            0,
+            dpi,
+        )
+        .is_err()
+        {
+            return HFONT::default();
+        }
+        CreateFontIndirectW(&metrics.lfMenuFont)
+    }
+}
+
+fn menu_px(hwnd: HWND, dip: i32) -> i32 {
+    // SAFETY: our own window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    dip * dpi as i32 / 96
+}
+
+fn menu_label(data: usize) -> Vec<u16> {
+    LABELS
+        .get(data)
+        .copied()
+        .unwrap_or("")
+        .encode_utf16()
+        .collect()
+}
+
+/// The size of a dark menu's item (`WM_MEASUREITEM`).
+fn measure_menu_item(hwnd: HWND, item: &mut MEASUREITEMSTRUCT) {
+    if item.itemData == 0 {
+        item.itemWidth = 0;
+        item.itemHeight = menu_px(hwnd, 9) as u32;
+        return;
+    }
+    let label = menu_label(item.itemData);
+    let mut size = SIZE::default();
+    // SAFETY: a screen DC for our window, with the menu's font selected for
+    // the measurement and put back before the DC is released.
+    unsafe {
+        let dc = GetDC(Some(hwnd));
+        let old = SelectObject(dc, HGDIOBJ(MENU_FONT.get().0));
+        let _ = GetTextExtentPoint32W(dc, &label, &mut size);
+        SelectObject(dc, old);
+        ReleaseDC(Some(hwnd), dc);
+    }
+    item.itemWidth = (size.cx + menu_px(hwnd, MENU_CHECK_COLUMN + 24)) as u32;
+    item.itemHeight = (size.cy + menu_px(hwnd, 10)) as u32;
+}
+
+/// Draws a dark menu's item (`WM_DRAWITEM`): the hovered one raised, greyed
+/// ones dim, the separator a thin line, a tick for Pause All.
+fn draw_menu_item(hwnd: HWND, item: &DRAWITEMSTRUCT) {
+    let brushes = crate::theme::brushes();
+    let grayed = (item.itemState.0 & (ODS_GRAYED.0 | ODS_DISABLED.0)) != 0;
+    let hovered = (item.itemState.0 & ODS_SELECTED.0) != 0 && !grayed && item.itemData != 0;
+    let rect = item.rcItem;
+    // SAFETY: drawing into the DC Windows passed for this item, with the
+    // menu's font selected and put back.
+    unsafe {
+        FillRect(
+            item.hDC,
+            &rect,
+            if hovered {
+                brushes.hover
+            } else {
+                brushes.background
+            },
+        );
+        if item.itemData == 0 {
+            let middle = (rect.top + rect.bottom) / 2;
+            let line = RECT {
+                left: rect.left + menu_px(hwnd, 8),
+                top: middle,
+                right: rect.right - menu_px(hwnd, 8),
+                bottom: middle + 1,
+            };
+            FillRect(item.hDC, &line, brushes.border);
+            return;
+        }
+        let old = SelectObject(item.hDC, HGDIOBJ(MENU_FONT.get().0));
+        SetBkMode(item.hDC, TRANSPARENT);
+        SetTextColor(
+            item.hDC,
+            if grayed {
+                crate::theme::TEXT_DISABLED
+            } else {
+                crate::theme::TEXT
+            },
+        );
+        let column = menu_px(hwnd, MENU_CHECK_COLUMN);
+        if (item.itemState.0 & ODS_CHECKED.0) != 0 {
+            let mut tick: Vec<u16> = "✓".encode_utf16().collect();
+            let mut at = RECT {
+                right: rect.left + column,
+                ..rect
+            };
+            DrawTextW(
+                item.hDC,
+                &mut tick,
+                &mut at,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+        let mut label = menu_label(item.itemData);
+        let mut at = RECT {
+            left: rect.left + column,
+            ..rect
+        };
+        DrawTextW(
+            item.hDC,
+            &mut label,
+            &mut at,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        SelectObject(item.hDC, old);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMenuItemCount, GetMenuStringW, MF_BYPOSITION,
+    };
+
+    /// The labels a screen reader would read from the menu (no window needed:
+    /// a menu is not a window).
+    fn labels(menu: HMENU) -> Vec<String> {
+        // SAFETY: reading our own menu's items by position into a buffer.
+        unsafe {
+            (0..GetMenuItemCount(Some(menu)))
+                .map(|i| {
+                    let mut buf = [0u16; 64];
+                    let n = GetMenuStringW(menu, i as u32, Some(&mut buf), MF_BYPOSITION);
+                    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_dark_menu_keeps_its_labels() {
+        for dark in [false, true] {
+            let menu = build_menu(true, VaultMenu::Locked, dark).expect("menu");
+            assert_eq!(
+                labels(menu),
+                [
+                    "Open Settings",
+                    "Pause All",
+                    "Unlock Vault…",
+                    "Lock Vault",
+                    "",
+                    "Exit"
+                ],
+                "dark: {dark}"
+            );
+            // SAFETY: our own menu, no longer used.
+            let _ = unsafe { DestroyMenu(menu) };
+        }
     }
 }

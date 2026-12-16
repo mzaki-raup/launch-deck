@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Dark, Light and System themes for the vault windows and the tray menu, dark by default (FEAT-0034): `[ui] theme` in `config.toml`; ROADMAP question 25 answered by the owner; ADR-032 accepted by the owner (documented Win32 calls only)
 - FEAT-0020's running-app check made with the owner (create, silent re-unlock, tray Lock Vault, Exit); FEAT-0019 completed
 - Unlock on this PC and the vault windows (FEAT-0020): DPAPI wraps the vault key per PC and user; the agent asks to create or unlock only when a job uses a vault entry, otherwise the tray offers Create Vault… / Unlock Vault…; Lock Vault in the tray; auto-lock on idle input, Windows lock and sleep, with a silent re-unlock only after a lock the agent made; a `[vault]` section in `config.toml`; the vault body lists remembered PCs; a `vault` log; the agent is per-monitor DPI aware
 - ADR-031 accepted by the owner: the short-lived `vault-worker` thread for unlocking

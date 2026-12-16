@@ -1,6 +1,6 @@
 # Decisions (ADR log)
 
-**Last updated:** 2026-12-14
+**Last updated:** 2026-12-16
 
 One record per decision a later reader would otherwise have to guess at: a new
 dependency, an external program or endpoint, a storage format, a thread or
@@ -29,7 +29,7 @@ ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
 ADR-030 (vault format 1 and its KDF) was accepted by the owner on 2026-12-16.
-ADR-031 (the vault worker thread) was accepted by the owner on 2026-12-16.
+ADR-031 (the vault worker thread) and ADR-032 (the dark theme from documented calls) were accepted by the owner on 2026-12-16.
 
 ---
 
@@ -1103,4 +1103,38 @@ there; the channel and the wake-up stay the same.
 
 **Consequences.** One more thread exists for about half a second per unlock,
 and none at idle. DESIGN §3's thread table lists it.
+
+## ADR-032 · A dark theme from documented Win32 calls only
+
+**Status:** Accepted (owner, 2026-12-16; FEAT-0034, ROADMAP Q25) · **Milestone:** M1
+
+**Context.** The owner wants Dark, Light and System themes for the vault
+windows and the tray menu, dark by default (Q25). Plain Win32 has no supported
+dark mode for controls or popup menus. Many apps call unexported `uxtheme`
+functions by ordinal (`SetPreferredAppMode` and friends) to get native dark
+menus; a Windows update can change what those ordinals do. The exe has no
+Common Controls v6 manifest, so its controls are the classic ones, which
+honour `WM_CTLCOLOR*` fully.
+
+**Decision.** Only documented calls. The title bar uses
+`DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)`. The window, labels,
+fields and checkbox text are coloured through `WM_ERASEBKGND` and
+`WM_CTLCOLOR*` (the window has `WS_CLIPCHILDREN`); buttons become
+`BS_OWNERDRAW` while dark, switched with `BM_SETSTYLE`; the tray menu's items
+are `MFT_OWNERDRAW`, drawn on `WM_MEASUREITEM`/`WM_DRAWITEM`, with the menu's
+background brush set by `SetMenuInfo`. Each menu item is inserted with
+`InsertMenuItemW` and keeps its text (`MIIM_STRING`) while owner-drawn, so a
+screen reader still reads its name. Light is Windows' own look, untouched.
+`system` reads `AppsUseLightTheme` under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` (a read,
+never a write; missing means light) at start and on `WM_SETTINGCHANGE`. High
+Contrast always means Windows' own colours. The five dark brushes are made
+once and live for the process.
+
+**Consequences.** More drawing code than the ordinal route, and the menu's
+frame and shadow stay Windows' own. A Windows update can't break it. The
+`windows` crate gains the `Win32_Graphics_Dwm`, `Win32_UI_Accessibility`
+(High Contrast) and `Win32_UI_Controls` (owner-draw structs) features. The
+menu is measured at the tray window's DPI, so on a second monitor with
+another scale it may be sized for the first.
 

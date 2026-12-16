@@ -222,6 +222,7 @@ All of it lives in `launchdeck-platform-win` (§17).
   - Windows 10 isn't checked yet.
 - Session events (`WTSRegisterSessionNotification`, `WM_POWERBROADCAST`) on a hidden top-level window on the UI thread — not a message-only window, which never receives broadcasts.
 - That window (class `LaunchDeckAgentWindow`, `WS_POPUP`, never shown) owns the icon as id 1. Its handle is written to `state\tray-window.txt` and deleted on a clean exit; the next start removes the icon of a handle that is no longer a window. A second launch finds the window by its class and posts it a hand-over message, which opens Settings. The icon is re-added when Explorer restarts (`TaskbarCreated`). Menu: **Open Settings**, **Pause All** (ticked while paused; the tooltip adds "(paused)"), **Create Vault…** or **Unlock Vault…** and **Lock Vault** (§6.2; each disabled when it can't act, and the tooltip adds "(vault locked)"), **Exit**; a double-click opens Settings. The icon is the exe's own (resource id 1, from `assets/icon/LaunchDeck.ico`), loaded at the small-icon size for the DPI, so the tray gets the 16, 20, 24 or 32 px image; the state icons arrive with M3.
+- **Theme** (Q25, ADR-032): `[ui] theme` is **dark** by default, or `light` or `system`. Dark gives the vault windows a dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`), colours the window, labels, fields and checkbox text through `WM_CTLCOLOR*`, and owner-draws their buttons and the tray menu's items. Light keeps Windows' own look. System reads Windows' app mode (`AppsUseLightTheme` under HKCU, read only) at start and again on `WM_SETTINGCHANGE`, and open windows follow. High Contrast always keeps Windows' colours. The tray icon itself follows the taskbar, and the Open Settings placeholder box stays Windows' own.
 - **Icon assets** live in `assets/icon/`: `launchdeck.png` (the 512 px source), `LaunchDeck.ico` (16–256 px), `launchdeck-128.png` (the README) and `LaunchDeck.res`, the compiled resource that `apps/launchdeck/build.rs` links into the exe on Windows MSVC targets. `scripts/make-icons.py` rebuilds them all from the source (Pillow, plus `rc.exe` from the Windows SDK); the `.res` is committed so a build needs no resource compiler.
 
 ### 5.6 Prototype spikes (M0), all **⚗ SPIKE**
@@ -471,6 +472,9 @@ format = 1
 start_with_windows = false
 start_delay = "10s"
 dismount_on_exit = true
+
+[ui]
+theme = "dark"                 # dark | light | system (Q25): the vault windows and the tray menu
 
 [vault]
 unlock = "this_pc"             # this_pc (DPAPI, asks once per new PC) | ask_at_logon | ask_when_needed

@@ -25,24 +25,33 @@ use std::collections::VecDeque;
 use secrecy::SecretString;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DeleteObject, GetMonitorInfoW, HFONT, HGDIOBJ, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromWindow,
+    CreateFontIndirectW, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect,
+    DrawTextW, FillRect, FrameRect, GetMonitorInfoW, HDC, HFONT, HGDIOBJ, InflateRect,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE,
+    RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON,
+};
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    CREATESTRUCTW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID, DefWindowProcW, DestroyWindow,
-    ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_READONLY, GWLP_USERDATA, GetDlgItem,
-    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HMENU, KillTimer, NONCLIENTMETRICSW,
-    PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
-    WM_NCCREATE, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    BM_GETCHECK, BM_SETCHECK, BM_SETSTYLE, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON,
+    BS_OWNERDRAW, BS_PUSHBUTTON, CREATESTRUCTW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID,
+    DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_READONLY,
+    GWL_EXSTYLE, GWLP_USERDATA, GetClientRect, GetDlgCtrlID, GetDlgItem, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, HMENU, KillTimer, NONCLIENTMETRICSW, PostMessageW,
+    RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
+    WM_ERASEBKGND, WM_GETFONT, WM_NCCREATE, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use zeroize::Zeroizing;
@@ -275,7 +284,7 @@ fn create(
             WS_EX_DLGMODALFRAME,
             CLASS,
             title,
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
             0,
             0,
             100,
@@ -298,6 +307,7 @@ fn create(
     };
     OPEN.with_borrow_mut(|open| open.push(hwnd.0 as isize));
     build_controls(hwnd, mode, offer_remember);
+    apply_theme(hwnd);
     layout(hwnd, None);
     // SAFETY: showing and focusing our own new window.
     unsafe {
@@ -565,6 +575,146 @@ fn delete_fonts(fonts: [HFONT; 2]) {
     }
 }
 
+// ---- Theme (ADR-032) ----
+
+/// Re-themes every open vault window, after Windows' mode changed.
+pub(crate) fn retheme_all() {
+    let open = OPEN.with_borrow(Clone::clone);
+    for raw in open {
+        apply_theme(HWND(raw as *mut _));
+    }
+}
+
+/// Dark: a dark title bar, owner-drawn buttons and flat fields; otherwise
+/// Windows' own look. The colours come from `WM_CTLCOLOR*`.
+fn apply_theme(hwnd: HWND) {
+    let dark = crate::theme::is_dark();
+    crate::theme::set_title_bar(hwnd, dark);
+    let Some(controls) = with_state(hwnd, |s| s.controls.clone()) else {
+        return;
+    };
+    for c in controls {
+        // SAFETY: changing the styles of our own child controls; the frame
+        // change makes Windows redraw the edge.
+        unsafe {
+            match c.kind {
+                Kind::Button => {
+                    let button = if dark {
+                        BS_OWNERDRAW
+                    } else if GetDlgCtrlID(c.hwnd) == ID_OK {
+                        BS_DEFPUSHBUTTON
+                    } else {
+                        BS_PUSHBUTTON
+                    };
+                    // The documented way to change a button's type.
+                    SendMessageW(
+                        c.hwnd,
+                        BM_SETSTYLE,
+                        Some(WPARAM(button as usize)),
+                        Some(LPARAM(1)),
+                    );
+                }
+                Kind::Edit | Kind::Key => {
+                    let edge = WS_EX_CLIENTEDGE.0 as isize;
+                    let ex = GetWindowLongPtrW(c.hwnd, GWL_EXSTYLE);
+                    let ex = if dark { ex & !edge } else { ex | edge };
+                    SetWindowLongPtrW(c.hwnd, GWL_EXSTYLE, ex);
+                    let _ = SetWindowPos(
+                        c.hwnd,
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                Kind::Text | Kind::Check => {}
+            }
+        }
+    }
+    // SAFETY: repainting our own window and its children.
+    let _ = unsafe {
+        RedrawWindow(
+            Some(hwnd),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
+        )
+    };
+}
+
+/// A control's colours while dark (`WM_CTLCOLOR*`): fields on the raised
+/// surface, everything else on the background.
+fn control_colours(msg: u32, dc: HDC, control: HWND) -> LRESULT {
+    let brushes = crate::theme::brushes();
+    // SAFETY: GetDlgCtrlID on a child handle Windows passed us.
+    let raised = msg == WM_CTLCOLOREDIT || unsafe { GetDlgCtrlID(control) } == ID_PASSWORD;
+    let (colour, brush) = if raised {
+        (crate::theme::SURFACE, brushes.surface)
+    } else {
+        (crate::theme::BACKGROUND, brushes.background)
+    };
+    // SAFETY: the DC Windows passed for this control's paint.
+    unsafe {
+        SetTextColor(dc, crate::theme::TEXT);
+        SetBkColor(dc, colour);
+    }
+    LRESULT(brush.0 as isize)
+}
+
+/// Draws a button while dark. The main button gets the accent border.
+fn draw_button(item: &DRAWITEMSTRUCT) {
+    let brushes = crate::theme::brushes();
+    let disabled = (item.itemState.0 & ODS_DISABLED.0) != 0;
+    let pressed = (item.itemState.0 & ODS_SELECTED.0) != 0;
+    let mut rect = item.rcItem;
+    let mut label = [0u16; 64];
+    // SAFETY: drawing into the DC Windows passed for our own button, with its
+    // own font; the old font is put back.
+    unsafe {
+        FillRect(
+            item.hDC,
+            &rect,
+            if pressed {
+                brushes.hover
+            } else {
+                brushes.surface
+            },
+        );
+        let main = item.CtlID == ID_OK as u32 && !disabled;
+        FrameRect(
+            item.hDC,
+            &rect,
+            if main { brushes.accent } else { brushes.border },
+        );
+        let len = GetWindowTextW(item.hwndItem, &mut label).max(0) as usize;
+        let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+        let old = SelectObject(item.hDC, HGDIOBJ(font.0 as *mut _));
+        SetBkMode(item.hDC, TRANSPARENT);
+        SetTextColor(
+            item.hDC,
+            if disabled {
+                crate::theme::TEXT_DISABLED
+            } else {
+                crate::theme::TEXT
+            },
+        );
+        DrawTextW(
+            item.hDC,
+            &mut label[..len],
+            &mut rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        SelectObject(item.hDC, old);
+        if (item.itemState.0 & ODS_FOCUS.0) != 0 {
+            let mut focus = item.rcItem;
+            let _ = InflateRect(&mut focus, -3, -3);
+            let _ = DrawFocusRect(item.hDC, &focus);
+        }
+    }
+}
+
 // ---- Controls ----
 
 /// Runs `f` on the window's state. `f` must make no Win32 call: most of them
@@ -669,8 +819,40 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
     match msg {
-        // Enter presses the main button (IsDialogMessageW asks for it).
-        DM_GETDEFID => LRESULT(((DC_HASDEFID as isize) << 16) | ID_OK as isize),
+        // Enter presses the main button (IsDialogMessageW asks for it). An
+        // owner-drawn button isn't a push button to the dialog manager, so
+        // while dark, Enter on a focused Cancel must still mean Cancel.
+        DM_GETDEFID => {
+            // SAFETY: asking which of this thread's windows has focus.
+            let focused = unsafe { GetFocus() };
+            let cancel = control(hwnd, ID_CANCEL).is_some_and(|c| c == focused);
+            let id = if cancel { ID_CANCEL } else { ID_OK };
+            LRESULT(((DC_HASDEFID as isize) << 16) | id as isize)
+        }
+        WM_ERASEBKGND if crate::theme::is_dark() => {
+            let mut rect = RECT::default();
+            // SAFETY: filling our own client area on the DC Windows passed.
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut rect);
+                FillRect(
+                    HDC(wparam.0 as *mut _),
+                    &rect,
+                    crate::theme::brushes().background,
+                );
+            }
+            LRESULT(1)
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN if crate::theme::is_dark() => {
+            control_colours(msg, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _))
+        }
+        WM_DRAWITEM => {
+            // SAFETY: for WM_DRAWITEM, lparam is a DRAWITEMSTRUCT for this call.
+            let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            if item.CtlType == ODT_BUTTON {
+                draw_button(item);
+            }
+            LRESULT(1)
+        }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as i32;
             let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
