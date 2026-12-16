@@ -29,7 +29,7 @@ ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
 ADR-030 (vault format 1 and its KDF) was accepted by the owner on 2026-12-16.
-ADR-031 (the vault worker thread) is Proposed, awaiting the owner (FEAT-0020).
+ADR-031 (the vault worker thread) was accepted by the owner on 2026-12-16.
 
 ---
 
@@ -1084,7 +1084,7 @@ layout.
 
 ## ADR-031 · The vault worker thread
 
-**Status:** Proposed (FEAT-0020) · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-16; FEAT-0020) · **Milestone:** M1
 
 **Context.** Unlocking runs Argon2id (about 0.5 s and 256 MiB), DPAPI and a
 save, none of which may run on the UI thread. `docs/specs/vault.md` §6 says
