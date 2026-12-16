@@ -28,7 +28,7 @@ ADR-017 is **Superseded** by ADR-020, because it misread the answer to Q2, and
 ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
-ADR-030 (vault format 1 and its KDF) is **Proposed**, waiting for the owner.
+ADR-030 (vault format 1 and its KDF) was accepted by the owner on 2026-12-16.
 
 ---
 
@@ -1026,7 +1026,7 @@ five-field expressions (lists, ranges, steps, month and day names) on top of
 
 ## ADR-030 · Vault format 1 and its KDF parameters
 
-**Status:** Proposed (2026-12-16, FEAT-0019) · **Milestone:** M1
+**Status:** Accepted (owner, 2026-12-16; FEAT-0019) · **Milestone:** M1
 
 **Context.** ADR-005 chose Argon2id and XChaCha20-Poly1305 with a wrapped vault
 key, and left the parameters to be tuned in M1. The rules ask for an ADR for

@@ -1,6 +1,6 @@
 # Spec — Vault
 
-**Status:** draft, for the owner's review · **Last updated:** 2026-12-16 · **Source:** docs/DESIGN.md §6, §14 · **ADR:** ADR-005, ADR-016, ADR-024, ADR-030 (Proposed)
+**Status:** reviewed and approved by the owner, 2026-12-16 · **Last updated:** 2026-12-16 · **Source:** docs/DESIGN.md §6, §14 · **ADR:** ADR-005, ADR-016, ADR-024, ADR-030
 **Owner crates:** `launchdeck-vault` (format, crypto, entries); `launchdeck-platform-win` (DPAPI, FEAT-0020) · **Milestone:** M1 (FEAT-0019)
 
 ## 1. Purpose
@@ -33,8 +33,10 @@ M1 has no Vault page yet:
 - `--self-test` round-trips a vault in memory with a `test-password-…` fixture
   and writes nothing.
 - How a vault is created and a container entry added in M1, before the
-  settings app exists, is **Q19** for the owner: a secret can't go on a
-  command line. The crate's API is the same whichever surface calls it.
+  settings app exists, is **Q19** (answered): the unlock window (FEAT-0020)
+  creates a vault when there's none, and `--vault-add` opens a small window
+  that adds one entry through the agent. A secret never goes on a command
+  line. The crate's API is the same whichever surface calls it.
 
 ## 4. The vault
 
@@ -182,10 +184,10 @@ The body also holds the list of PCs this vault is remembered on (DESIGN
 |---|---|
 | Create | Asks for the master password twice. Makes the vault key and salt, writes the header and an empty body, then saves. Says, before creating, that a forgotten master password can't be recovered without a recovery key |
 | Unlock with the password | Checks the header (§4.2), runs the KDF, unwraps the key, decrypts the body |
-| Unlock with the recovery key | Unwraps the recovery slot, then **requires a new master password**, saved at once (Q18) |
+| Unlock with the recovery key | Unwraps the recovery slot, then **requires a new master password**, saved at once (Q18, answered) |
 | Lock | Drops the vault key and every decrypted entry, which zeroizes them |
 | Change the master password | Needs the vault unlocked and the old password typed again. New salt, current KDF defaults, new password wrap, fresh body nonce, in one save. DPAPI wraps and the recovery slot stay valid |
-| Add, replace or remove the recovery key | Writes or clears the recovery slot in one save. A new key replaces the old one, which stops working. How it is shown is Q17 |
+| Add, replace or remove the recovery key | Writes or clears the recovery slot in one save. A new key replaces the old one, which stops working. How it is shown is Q17 (answered): once, as 52 characters in groups of four |
 | Add, change or remove an entry | Changes the body in one save |
 
 ### 4.6 Saving and recovery
@@ -211,9 +213,9 @@ apart. Both say "wrong password".
 ### 4.7 Wrong passwords
 
 - After three wrong passwords in a row, the next try waits 30 s, then 60 s,
-  120 s, and so on (DESIGN §6.2), up to **15 minutes** (Q16).
+  120 s, and so on (DESIGN §6.2), up to **15 minutes** (Q16, answered).
 - The count is kept in the agent's memory and resets on a correct password or
-  an agent restart (Q16).
+  an agent restart (Q16, answered).
 - It never locks the vault out, deletes anything or changes the file.
 - This only slows down someone at the keyboard. An offline attacker with a
   copy of the file is slowed only by Argon2id.
