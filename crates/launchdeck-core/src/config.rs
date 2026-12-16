@@ -1,6 +1,6 @@
-//! `config.toml` (DESIGN §10.3, §10.5). M0 reads `format` and `[log]`; the
-//! other sections belong to the milestones that use them and are not read
-//! yet. A missing file means the defaults.
+//! `config.toml` (DESIGN §10.3, §10.5). M0 reads `format` and `[log]`, M1
+//! adds `[vault]`; the other sections belong to the items that use them and
+//! are not read yet. A missing file means the defaults.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,6 +35,8 @@ pub struct Config {
     pub format: u32,
     #[serde(default)]
     pub log: LogSettings,
+    #[serde(default)]
+    pub vault: VaultSettings,
 }
 
 impl Default for Config {
@@ -42,8 +44,51 @@ impl Default for Config {
         Self {
             format: FORMAT,
             log: LogSettings::default(),
+            vault: VaultSettings::default(),
         }
     }
+}
+
+/// `[vault]` (DESIGN §6.2, §10.3; Q20–Q22).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultSettings {
+    #[serde(default)]
+    pub unlock: UnlockMode,
+    /// No keyboard or mouse input for this long locks the vault; zero is
+    /// never (Q21).
+    #[serde(default, deserialize_with = "duration_field")]
+    pub auto_lock_idle: std::time::Duration,
+    #[serde(default)]
+    pub lock_on_windows_lock: bool,
+    #[serde(default = "default_true")]
+    pub lock_on_sleep: bool,
+}
+
+impl Default for VaultSettings {
+    fn default() -> Self {
+        Self {
+            unlock: UnlockMode::default(),
+            auto_lock_idle: std::time::Duration::ZERO,
+            lock_on_windows_lock: false,
+            lock_on_sleep: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlockMode {
+    /// This PC's DPAPI wrap unlocks without asking (ADR-016).
+    #[default]
+    ThisPc,
+    AskAtLogon,
+    AskWhenNeeded,
+}
+
+fn duration_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::time::Duration, D::Error> {
+    let text = String::deserialize(d)?;
+    crate::duration::parse(&text).map_err(serde::de::Error::custom)
 }
 
 fn default_format() -> u32 {
@@ -164,6 +209,29 @@ mod tests {
         assert!(message.contains(r"D:\x\config.toml"), "{message}");
         assert!(message.contains("line 3"), "{message}");
         assert!(message.contains("column"), "{message}");
+    }
+
+    #[test]
+    fn vault_settings_and_their_defaults() {
+        let d = parse("", "config.toml").expect("empty").vault;
+        assert_eq!(d, VaultSettings::default());
+        assert!(d.lock_on_sleep && !d.lock_on_windows_lock);
+        assert_eq!(
+            (d.unlock, d.auto_lock_idle),
+            (UnlockMode::ThisPc, std::time::Duration::ZERO)
+        );
+        let v = parse(
+            "[vault]\nunlock = \"ask_at_logon\"\nauto_lock_idle = \"15m\"\nlock_on_windows_lock = true\nlock_on_sleep = false\n",
+            "config.toml",
+        )
+        .expect("parses")
+        .vault;
+        assert_eq!(v.unlock, UnlockMode::AskAtLogon);
+        assert_eq!(v.auto_lock_idle, std::time::Duration::from_secs(900));
+        assert!(v.lock_on_windows_lock && !v.lock_on_sleep);
+        let err = parse("[vault]\nauto_lock_idle = \"15\"\n", "config.toml").expect_err("no unit");
+        assert!(err.to_string().contains("line 2"), "{err}");
+        assert!(parse("[vault]\nunlock = \"always\"\n", "config.toml").is_err());
     }
 
     #[test]

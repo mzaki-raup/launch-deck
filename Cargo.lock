@@ -235,6 +235,7 @@ name = "launchdeck"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "crossbeam-channel",
  "launchdeck-core",
  "launchdeck-log",
  "launchdeck-platform-win",
@@ -270,7 +271,10 @@ dependencies = [
 name = "launchdeck-platform-win"
 version = "0.0.0"
 dependencies = [
+ "secrecy",
+ "thiserror",
  "windows",
+ "zeroize",
 ]
 
 [[package]]

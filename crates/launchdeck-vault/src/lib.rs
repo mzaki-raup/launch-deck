@@ -13,7 +13,7 @@ mod header;
 mod vault;
 
 pub use backoff::Backoff;
-pub use entries::{Container, Entry, EntryKind, MAX_KEYFILE};
+pub use entries::{Container, Entry, EntryKind, MAX_KEYFILE, RememberedPc};
 pub use header::KdfParams;
 pub use vault::{Credential, RecoveryKey, Vault, bak_path, tmp_path};
 

@@ -240,8 +240,8 @@ apart. Both say "wrong password".
 
 ## 6. Scheduling, threads and idle cost
 
-- Unlock runs on a runner thread, never on the UI thread, because the KDF takes
-  about 0.5 s.
+- Unlock runs on a worker thread (`vault-worker`, ADR-031; the runner pool once
+  it exists), never on the UI thread, because the KDF takes about 0.5 s.
 - Nothing about the vault runs while the agent idles.
 - No vault operation retries: a wrong password is never retried (DESIGN §4.4).
 

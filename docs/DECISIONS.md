@@ -29,6 +29,7 @@ ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
 ADR-030 (vault format 1 and its KDF) was accepted by the owner on 2026-12-16.
+ADR-031 (the vault worker thread) is Proposed, awaiting the owner (FEAT-0020).
 
 ---
 
@@ -340,6 +341,12 @@ PC" (DESIGN §6.2). The other two modes remain options.
 states the trade-off, lists remembered PCs (inside the encrypted vault) and can
 forget the current one. A master-password change keeps every wrap valid,
 because the wraps hold the vault key, not the password.
+
+**Amendment (FEAT-0020, 2026-12-16).** The file is `vault\dpapi-<hash>.bin`,
+the hash (FNV-1a) of this PC's `MachineGuid`, read-only from HKLM, and the
+user's SID, because one portable folder serves several PCs *and* users. The
+wrap passes optional entropy of a fixed label plus the `MachineGuid`, so a
+profile whose DPAPI keys roam or are copied still can't open it on another PC.
 
 ---
 
@@ -1072,3 +1079,28 @@ layout.
   fast. A password change re-writes a vault with the parameters current at
   that time.
 - The committed fixture vault pins format 1 in the tests.
+
+---
+
+## ADR-031 · The vault worker thread
+
+**Status:** Proposed (FEAT-0020) · **Milestone:** M1
+
+**Context.** Unlocking runs Argon2id (about 0.5 s and 256 MiB), DPAPI and a
+save, none of which may run on the UI thread. `docs/specs/vault.md` §6 says
+unlock runs on a runner thread, but the runner pool doesn't exist until
+FEAT-0024. The rules ask for an ADR for every thread change.
+
+**Decision.** Each vault operation started from the vault window or at start
+(unlock with the password, unlock on this PC, create) runs on its own
+short-lived named thread, `vault-worker`. One runs at a time. It sends its
+result over a bounded crossbeam channel and wakes the UI thread with a private
+message to the tray's window; it never touches a window itself. A panic in it
+is caught and reported as a failure. Every lock request moves a counter, and a
+result that started before the latest lock is dropped, so an unlock can't land
+behind a Windows lock or sleep. When the runner pool exists, the work may move
+there; the channel and the wake-up stay the same.
+
+**Consequences.** One more thread exists for about half a second per unlock,
+and none at idle. DESIGN §3's thread table lists it.
+

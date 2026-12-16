@@ -54,6 +54,19 @@ pub(crate) struct RawBody {
     pub format: u32,
     #[serde(default)]
     pub entry: Vec<RawEntry>,
+    /// The PCs this vault is remembered on (DESIGN §6.2). Optional, so a
+    /// format 1 body with or without it opens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_pc: Vec<RememberedPc>,
+}
+
+/// A PC where "unlock on this PC" is on: its name and since when. Not a
+/// secret, but it lives inside the encrypted body (DESIGN §6.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize)]
+#[serde(deny_unknown_fields)]
+pub struct RememberedPc {
+    pub name: String,
+    pub since: String,
 }
 
 #[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop, Default)]
@@ -191,17 +204,21 @@ impl Entry {
     }
 }
 
-pub(crate) fn body_to_toml(entries: &[Entry]) -> Result<Zeroizing<String>, VaultError> {
+pub(crate) fn body_to_toml(
+    entries: &[Entry],
+    pcs: &[RememberedPc],
+) -> Result<Zeroizing<String>, VaultError> {
     let raw = RawBody {
         format: 1,
         entry: entries.iter().map(Entry::to_raw).collect(),
+        remembered_pc: pcs.to_vec(),
     };
     toml::to_string(&raw)
         .map(Zeroizing::new)
         .map_err(|e| VaultError::Entry(format!("couldn't write the entries: {e}")))
 }
 
-pub(crate) fn body_from_toml(text: &str) -> Result<Vec<Entry>, VaultError> {
+pub(crate) fn body_from_toml(text: &str) -> Result<(Vec<Entry>, Vec<RememberedPc>), VaultError> {
     // A toml error quotes the text around it, which could be a secret, so
     // only the line number is kept.
     let raw: RawBody = toml::from_str(text).map_err(|e| {
@@ -234,5 +251,5 @@ pub(crate) fn body_from_toml(text: &str) -> Result<Vec<Entry>, VaultError> {
         }
         entries.push(Entry::from_raw(r)?);
     }
-    Ok(entries)
+    Ok((entries, raw.remembered_pc.clone()))
 }

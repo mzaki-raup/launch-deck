@@ -7,7 +7,7 @@ use secrecy::SecretString;
 use zeroize::Zeroizing;
 
 use crate::crypto::{self, Key};
-use crate::entries::{self, Entry};
+use crate::entries::{self, Entry, RememberedPc};
 use crate::header::{FLAG_RECOVERY, Header, KdfParams};
 use crate::{VaultError, codec};
 
@@ -77,6 +77,7 @@ pub struct Vault {
     key: Key,
     header: Header,
     entries: Vec<Entry>,
+    pcs: Vec<RememberedPc>,
 }
 
 impl std::fmt::Debug for Vault {
@@ -128,6 +129,7 @@ impl Vault {
             key,
             header,
             entries: Vec::new(),
+            pcs: Vec::new(),
         })
     }
 
@@ -186,11 +188,12 @@ impl Vault {
         let text = std::str::from_utf8(&plain).map_err(|_| VaultError::Damaged {
             path: shown.to_string(),
         })?;
-        let entries = entries::body_from_toml(text)?;
+        let (entries, pcs) = entries::body_from_toml(text)?;
         Ok(Self {
             key,
             header,
             entries,
+            pcs,
         })
     }
 
@@ -199,7 +202,7 @@ impl Vault {
         let mut next = self.header.clone();
         next.body_nonce = crypto::random()?;
         let header = next.to_bytes();
-        let body = entries::body_to_toml(&self.entries)?;
+        let body = entries::body_to_toml(&self.entries, &self.pcs)?;
         let sealed = crypto::seal(&self.key, &next.body_nonce, body.as_bytes(), &header)?;
         self.header = next;
         let mut file = Vec::with_capacity(header.len() + sealed.len());
@@ -374,6 +377,30 @@ impl Vault {
             }
         }
         Ok(())
+    }
+
+    /// The PCs this vault is remembered on (DESIGN §6.2).
+    pub fn remembered_pcs(&self) -> &[RememberedPc] {
+        &self.pcs
+    }
+
+    /// Records this PC as remembered, or refreshes its date; the caller saves.
+    pub fn remember_pc(&mut self, name: &str) {
+        let since = now();
+        match self.pcs.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.since = since,
+            None => self.pcs.push(RememberedPc {
+                name: name.to_string(),
+                since,
+            }),
+        }
+    }
+
+    /// Drops a PC from the list; the caller saves and deletes its wrap file.
+    pub fn forget_pc(&mut self, name: &str) -> bool {
+        let before = self.pcs.len();
+        self.pcs.retain(|p| p.name != name);
+        self.pcs.len() != before
     }
 
     pub fn remove(&mut self, id: &str) -> bool {

@@ -183,6 +183,21 @@ pub struct ScriptJob {
 
 const DEFAULT_SCRIPT_TIMEOUT: Duration = Duration::from_secs(600);
 
+impl Jobs {
+    /// Whether an enabled job names a vault entry, which decides whether the
+    /// unlock window shows at start (Q22).
+    pub fn use_the_vault(&self) -> bool {
+        self.jobs
+            .iter()
+            .filter(|j| j.enabled)
+            .any(|j| match &j.work {
+                Work::VeraCrypt(v) => v.vault_entry.is_some(),
+                Work::Script(s) => !s.secret_env.is_empty(),
+                Work::Share(_) => false,
+            })
+    }
+}
+
 // ---- The file as written ----
 
 #[derive(Deserialize)]
@@ -979,6 +994,22 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
             }
         );
         assert!(jobs.iter().all(|j| j.enabled));
+    }
+
+    #[test]
+    fn jobs_that_name_a_vault_entry_use_the_vault() {
+        let jobs = parse(THREE, "jobs.toml").expect("loads");
+        assert!(jobs.use_the_vault(), "the mount names test-container");
+        let off = parse(
+            &THREE.replace(
+                "triggers = [{ at_startup = true }]\n\n[[job]]\nid = \"j-share\"",
+                "enabled = false\ntriggers = [{ at_startup = true }]\n\n[[job]]\nid = \"j-share\"",
+            ),
+            "jobs.toml",
+        )
+        .expect("loads");
+        assert!(!off.use_the_vault(), "a disabled job doesn't count");
+        assert!(!Jobs::default().use_the_vault());
     }
 
     #[test]

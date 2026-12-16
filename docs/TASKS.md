@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0033
+Features : FEAT-0034
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -415,19 +415,21 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code. 2026-12-16: `docs/specs/vault.md` drafted with ADR-030 (Proposed) and ROADMAP Q16–Q19, approved by the owner on 2026-12-16 with ADR-030 and the proposed answers to Q16–Q19. Argon2id timed on the owner's PC (i7-1360P, release build): 64 MiB × 3 passes 0.10 s, 256 MiB × 4 passes 0.49 s, 19 MiB × 1 pass 0.01 s. 2026-12-16: `launchdeck-vault` built to the spec: format 1, the two wraps, save with `.tmp` and `.bak`, crash recovery, password change, recovery key, entries, and the wrong-password `Backoff` (tested here; FEAT-0020 has the box for using it in the unlock window). 22 tests, including every header byte flipped, crash recovery at each save step, and the committed fixture `tests/fixtures/format1.ldv` (made by `examples/make_fixture.rs`). `--self-test` round-trips a vault in memory. **App box open:** a vault created on disk and unlocked after a restart needs the unlock window (FEAT-0020, Q19), because a secret can't go on the command line. **Gate:** one run of the test step failed first. The cause: `the_file_holds_no_secret_in_clear` looked for the 2-byte entry ids `c1` and `t1` in random ciphertext, which matched by chance 11 times in 200 runs. It now checks only markers of 6 bytes or more and passed 200 runs; the gate keeps its log. The `rust-reviewer` pass found one must-fix, a failed password change that changed the header in memory (so the next save wrote a vault nothing could open), and four should-fixes: the size limit was checked only after reading the whole file, recovery stopped at `.tmp`'s wrong password instead of trying `.bak`, the `[[remembered_pc]]` list (now a FEAT-0020 box), and recovery re-wrote `.tmp` instead of renaming it. All are fixed, with tests. The recovery key now opens a vault only through `open_with_recovery_key`, which sets a new password (Q18). Argon2 is built optimised in dev builds (root `Cargo.toml`); unoptimised, the vault tests took 39 s instead of 4 s.
 
 ### FEAT-0020 · Unlock on this PC (DPAPI), the unlock window and auto-lock
-- **State:** Pending · **Spec:** docs/DESIGN.md §6 · ADR-016 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §6 · ADR-016 · ROADMAP Q20–Q24 · ADR-031 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0019
-- [ ] DPAPI wraps the vault key (not the password) for this Windows user on this PC, through `launchdeck-platform-win`
+- [x] DPAPI wraps the vault key (not the password) for this Windows user on this PC, through `launchdeck-platform-win`
 - [ ] A PC with no wrap asks for the master password once; the user can forget a PC
-- [ ] A minimal unlock window on the agent's UI thread that never blocks it
-- [ ] Every password attempt goes through `launchdeck_vault::Backoff`; the window shows the remaining wait and never locks anything out
-- [ ] The body's `[[remembered_pc]]` list (docs/specs/vault.md §4.4): `RawBody` gains it as an optional table, so format 1 bodies with and without it both open
-- [ ] Auto-lock as DESIGN §6 says; locking zeroizes the key
+- [x] A minimal unlock window on the agent's UI thread that never blocks it
+- [x] Every password attempt goes through `launchdeck_vault::Backoff`; the window shows the remaining wait and never locks anything out
+- [x] The body's `[[remembered_pc]]` list (docs/specs/vault.md §4.4): `RawBody` gains it as an optional table, so format 1 bodies with and without it both open
+- [x] Auto-lock as DESIGN §6 says (Q20, Q21); locking zeroizes the key; a tray Lock Vault stays locked until Unlock Vault…
+- [x] The window shows at start only when a job uses a vault entry; otherwise the tray offers Create Vault… or Unlock Vault… (Q22); the process is per-monitor DPI aware before the first window
 - [ ] Test: wrap and unwrap round trip; a wrap from another user or PC is refused; lock clears the key
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — first start asks once; a restart unlocks without asking; Lock Vault from the tray locks it
 - [ ] Docs: DESIGN §6 · CHANGELOG · CHECKLIST
+- **Notes:** Tests written and passing: the wrap round trip, a wrap made for another PC (other entropy) and a tampered wrap refused, lock drops the key and records who locked it, the start (Q22, Q23) and re-unlock (Q20) decisions, creating never overwrites a vault. The Test box stays open because a wrap from *another Windows user* can't be tested on this machine (one account; no second logon, as agreed); the other-PC case is tested by changing the entropy. "Forget a PC" is unticking **Remember on This PC** while unlocking, which deletes this PC's saved key and its list entry; forgetting *another* PC from the list needs the Vault page (M3). The "vault locked" tray state is the tooltip only; its own icon comes with the tray-state icons. The App check needs the owner at the screen: the first run on 2026-12-16 found the PC locked (the vault log shows `at start: AskToCreate`), so nothing was looked at.
 
 ### FEAT-0021 · The secret-leak test, in CI
 - **State:** Pending · **Spec:** docs/DESIGN.md §18 · §13.4 · **Milestone:** M1
@@ -592,6 +594,18 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — the agent idles under 20 MB and 0.2 % CPU with no wake-ups except the 5 s heartbeat
 - [ ] Docs: DESIGN §15 · docs/CI-CD.md · CHANGELOG · CHECKLIST
+
+### FEAT-0033 · Add a vault entry before the settings app: `--vault-add`
+- **State:** Pending · **Spec:** docs/DESIGN.md §6.2 · docs/specs/vault.md §3 · ROADMAP Q19, Q22 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Depends on:** FEAT-0020
+- [ ] `LaunchDeck.exe --vault-add` finds the running agent and hands over (like a second launch); the agent opens its own add-entry window, so no secret crosses processes
+- [ ] The window adds a `container` (volume, password and/or keyfile read from a file, PIM, hash, notes) or a `generic_secret`; secrets are read into zeroizing buffers and the controls cleared after
+- [ ] With no agent running, `--vault-add` says so and exits non-zero
+- [ ] Test: the entry built from the window's fields; a keyfile over 1 MiB refused; hand-over message sent
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — add a test container entry (test password fixture, test keyfile), restart, and the entry is there
+- [ ] Docs: DESIGN §3 · §6.2 · CHANGELOG · CHECKLIST
 
 ### FEAT-0015 · Check: a real TrueCrypt volume mounts with `/tc` under installed VeraCrypt 1.25.9
 - **State:** Pending · **Spec:** docs/DESIGN.md §5.3 · ADR-023 · **Milestone:** M1

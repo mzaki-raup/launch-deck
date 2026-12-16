@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
+mod vault_ui;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,6 +17,7 @@ use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
 use launchdeck_platform_win::tray::{self, TrayOptions, UiEvent};
 use tracing_subscriber::filter::LevelFilter;
+use vault_ui::{LockReason, VaultUi};
 
 use cli::Mode;
 
@@ -60,7 +62,10 @@ fn main() -> ExitCode {
 struct Started {
     dd: DataDir,
     log: LogHandle,
+    config: Config,
     job_count: usize,
+    /// An enabled job names a vault entry (Q22).
+    jobs_use_the_vault: bool,
 }
 
 /// The agent. M0: it sits in the tray until Exit (DESIGN §3, §5.5).
@@ -105,9 +110,31 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         tooltip: TITLE.to_string(),
         state_file: started.dd.join("state").join("tray-window.txt"),
     };
-    let result = tray::run(options, |event| match event {
+    // Before the first window, so the vault windows are sharp at any scale.
+    tray::set_dpi_aware();
+    let mut vault = VaultUi::new(
+        &started.dd.join("vault"),
+        started.config.vault.clone(),
+        started.jobs_use_the_vault,
+    );
+    let result = tray::run(options, move |event, ui| match event {
         UiEvent::PauseChanged(paused) => tracing::info!("pause all: {paused}"),
-        other => tracing::info!("{}", ui_event_text(other)),
+        UiEvent::Ready => vault.ready(ui),
+        UiEvent::UnlockVault => vault.open_window(ui),
+        UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
+        UiEvent::Idle => vault.lock(ui, LockReason::Idle),
+        UiEvent::Wake => vault.collect(ui),
+        UiEvent::VaultWindow(e) => vault.window_event(e, ui),
+        other => {
+            tracing::info!("{}", ui_event_text(&other));
+            match other {
+                UiEvent::SessionLocked => vault.session_locked(ui),
+                UiEvent::SessionUnlocked => vault.session_unlocked(ui),
+                UiEvent::Suspending => vault.suspending(ui),
+                UiEvent::Resumed => vault.resumed(ui),
+                _ => {}
+            }
+        }
     });
     if let Err(e) = &result {
         tracing::error!("the tray icon failed: {e}");
@@ -121,7 +148,7 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     }
 }
 
-fn ui_event_text(event: UiEvent) -> &'static str {
+fn ui_event_text(event: &UiEvent) -> &'static str {
     match event {
         UiEvent::IconShown => "tray icon shown",
         UiEvent::StaleIconRemoved => "removed a previous run's tray icon",
@@ -133,6 +160,12 @@ fn ui_event_text(event: UiEvent) -> &'static str {
         UiEvent::Suspending => "suspending",
         UiEvent::Resumed => "resumed",
         UiEvent::Exit => "exit chosen",
+        UiEvent::Ready
+        | UiEvent::UnlockVault
+        | UiEvent::LockVault
+        | UiEvent::Idle
+        | UiEvent::Wake
+        | UiEvent::VaultWindow(_) => "vault event",
     }
 }
 
@@ -140,9 +173,15 @@ fn start(data_dir_arg: Option<PathBuf>) -> anyhow::Result<Started> {
     let exe = std::env::current_exe().context("Launch Deck can't find its own exe")?;
     let dd = data_dir::resolve(data_dir_arg.as_deref(), &exe)?;
     let config = config::load(dd.root())?;
-    let job_count = jobs::load(dd.root())?.jobs.len();
+    let jobs = jobs::load(dd.root())?;
     let log = start_logging(&exe, &dd, &config)?;
-    Ok(Started { dd, log, job_count })
+    Ok(Started {
+        dd,
+        log,
+        config,
+        job_count: jobs.jobs.len(),
+        jobs_use_the_vault: jobs.use_the_vault(),
+    })
 }
 
 /// `--self-test` (DESIGN §3, M0 scope): one line per check, its name before

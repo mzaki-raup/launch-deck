@@ -6,11 +6,15 @@
 #[cfg(windows)]
 mod console;
 #[cfg(windows)]
+pub mod dpapi;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
 mod os_version;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
+pub mod vault_window;
 
 #[cfg(windows)]
 pub use console::{attach_parent_console, show_error};

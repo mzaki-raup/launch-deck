@@ -49,6 +49,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Unicode escapes in Python.** `\u{b7}` in a Python string is an error. Put the character itself in the text, or use the editing tool.
 - **Windows paths in Python and TOML.** Use raw strings in Python (`r"C:\Users\..."`) and single-quoted literal strings in TOML (`path = 'C:\Users\...'`). A double-quoted TOML string processes `\U`, and an invalid escape fails the whole file with only a "TOML parse error". `jobs.toml` is full of user paths, so this will happen to users too — the loader's error must name the file and line.
 - **A patch script and the commit after it must be chained with `&&`.** On separate lines of one shell call, a patch that failed its own assertion and wrote nothing was followed by `git add -A && git commit`, which committed the change without its ledger and changelog updates (CR-0001). Chain them, or run them as separate calls and read the first one's result.
+- **`cargo fmt` between two scripted edits changes the text the second one looks for.** A patch written against the file as typed failed on the reformatted file (a call split over lines, a long `add(...)` broken up). Run the whole patch before `cargo fmt`, or read the formatted text first and patch that (FEAT-0020).
 - **`grep -c` the markers after any re-run.** Make each patch step idempotent and test for a marker that exists only after that step; re-running a half-applied patch has duplicated whole functions.
 
 ## Windows Environment and Build
@@ -83,6 +84,9 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Tests that claim a process-wide name must take turns.** Two tests claiming the single-instance mutex collide about one run in twenty. Serialise them; don't retry the run.
 - **Redacting one folder is not redacting the user's paths.** A crash report replaced the data folder but the supervisor's log line held the exe's full path, which is the data folder's parent. Redact both, and test with the real exe path.
 - **A hidden window may still be "visible".** A window parked off-screen at -32000 reads true from `IsWindowVisible`; check its rect.
+- **A plain Win32 window gets Tab, Enter and Esc only through `IsDialogMessageW`.** Call it in the message loop for the window's root, and answer `DM_GETDEFID` with `DC_HASDEFID` and the main button's id, or Enter does nothing (FEAT-0020).
+- **Never pass a pointer in a posted message's `lparam`.** Any process can post to a window that `FindWindowW` finds, so `Box::from_raw(lparam)` turns someone else's number into a free. Queue the payload on the UI thread and post a bare "look" message (FEAT-0020 review).
+- **A menu or a message box re-enters the window procedure.** `TrackPopupMenu` and `MessageBoxW` run their own message loops and dispatch posted messages to the window whose handler opened them, so a second `&mut State` appears and the agent's handler runs inside itself. Defer our messages while a handler runs, and touch per-window state only in closures that make no Win32 calls (FEAT-0020 review). Once messages are deferred, never call `DestroyWindow` or open a modal box from inside a handler: `WM_DESTROY` gets deferred, finds the window gone, and `PostQuitMessage` never runs, so Exit hangs; post `WM_CLOSE` and a private "show it" message instead.
 - **A window larger than 16,384 pixels in either direction can crash in the graphics driver** (`0xc000041d` in the Intel OpenGL driver, seen in an egui window). Clamp any window size that comes from outside — a saved settings-window size, the recorder overlay.
 
 ## Settings App (egui)
@@ -97,6 +101,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Keep `jobs.toml` flat for serde.** `#[serde(tag)]`, `untagged` and `flatten` buffer the input, which throws away `Spanned` positions and silently turns off `deny_unknown_fields`. Read one flat table per job with `deny_unknown_fields`, then check the fields per kind.
 
 ## Vault and Secrets
+- **A lock that arrives during an unlock must win.** The KDF takes half a second; a Windows lock or sleep in that time found the vault still locked and did nothing, and the unlock then landed behind the lock screen. Count lock requests and drop a result that started before the latest one (FEAT-0020 review).
 - **A struct with `ZeroizeOnDrop` can't use `..Default::default()`.** It implements `Drop`, so struct-update syntax is error E0509. Build it from `default()` and assign the fields one by one.
 - **Don't put the flags byte in a key wrap's associated data.** Adding a recovery key flips it, and re-sealing the password wrap needs the password KEK, which a DPAPI unlock never has. The body's seal covers the whole header anyway (docs/specs/vault.md §4.2).
 - **Build a changed vault header aside and swap it in only when every step worked.** `rewrap_password` set the salt and KDF parameters before deriving the key; a failed derive left them in memory, and the next save wrote a vault no credential opened, then a second save pushed the good copy out of `.bak`.

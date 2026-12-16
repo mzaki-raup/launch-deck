@@ -485,6 +485,28 @@ fn entry_rules_and_messages_carry_no_value() {
 }
 
 #[test]
+fn remembered_pcs_round_trip_and_bodies_without_them_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = saved(dir.path());
+    let mut v = open(&path, PASSWORD).expect("opens a body without the list");
+    assert!(v.remembered_pcs().is_empty());
+    v.remember_pc("TEST-PC-1");
+    v.remember_pc("TEST-PC-2");
+    v.remember_pc("TEST-PC-1");
+    v.save(&path).expect("save");
+    let mut v = open(&path, PASSWORD).expect("opens a body with the list");
+    let names: Vec<_> = v.remembered_pcs().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["TEST-PC-1", "TEST-PC-2"]);
+    assert!(v.forget_pc("TEST-PC-1"));
+    assert!(!v.forget_pc("TEST-PC-1"));
+    v.save(&path).expect("save");
+    assert_eq!(
+        open(&path, PASSWORD).expect("opens").remembered_pcs().len(),
+        1
+    );
+}
+
+#[test]
 fn the_committed_format_1_fixture_still_opens() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format1.ldv");
     let bytes = std::fs::read(&path).expect("the fixture is committed");

@@ -111,6 +111,7 @@ M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until t
 | **Input thread** | Only while recording or playing an input macro: owns the low-level mouse hook (`WH_MOUSE_LL`), which needs its own message loop, and the `SendInput` playback. Exits when idle. |
 | **IPC thread** | Named-pipe server for the settings process, `--run`, `--dismount-all` and the supervisor heartbeat. |
 | **Log thread** | Writes log lines from a bounded channel (§13). |
+| **Vault worker** | Only while an unlock or a vault create runs (about 0.5 s): the KDF, DPAPI and the save, off the UI thread; the result comes back over a bounded channel and a wake-up message (ADR-031). |
 
 **Data flow.** A trigger fires → the scheduler checks conditions and dependencies → it queues a run on the runner pool → the runner executes the job kind and reports a `RunOutcome` → the scheduler writes the run record, schedules a retry if the outcome is a retryable failure, and releases dependants. The UI thread hears about outcomes only through one `PostMessage(WM_APP_EVENT)` per batch.
 
@@ -220,7 +221,7 @@ All of it lives in `launchdeck-platform-win` (§17).
   - Windows itself keeps a `NotifyIconGeneratedAumid_<hash>` key per exe path; Launch Deck writes nothing.
   - Windows 10 isn't checked yet.
 - Session events (`WTSRegisterSessionNotification`, `WM_POWERBROADCAST`) on a hidden top-level window on the UI thread — not a message-only window, which never receives broadcasts.
-- That window (class `LaunchDeckAgentWindow`, `WS_POPUP`, never shown) owns the icon as id 1. Its handle is written to `state\tray-window.txt` and deleted on a clean exit; the next start removes the icon of a handle that is no longer a window. A second launch finds the window by its class and posts it a hand-over message, which opens Settings. The icon is re-added when Explorer restarts (`TaskbarCreated`). Menu: **Open Settings**, **Pause All** (ticked while paused; the tooltip adds "(paused)"), **Exit**; a double-click opens Settings. The icon is the exe's own (resource id 1, from `assets/icon/LaunchDeck.ico`), loaded at the small-icon size for the DPI, so the tray gets the 16, 20, 24 or 32 px image; the state icons arrive with M3.
+- That window (class `LaunchDeckAgentWindow`, `WS_POPUP`, never shown) owns the icon as id 1. Its handle is written to `state\tray-window.txt` and deleted on a clean exit; the next start removes the icon of a handle that is no longer a window. A second launch finds the window by its class and posts it a hand-over message, which opens Settings. The icon is re-added when Explorer restarts (`TaskbarCreated`). Menu: **Open Settings**, **Pause All** (ticked while paused; the tooltip adds "(paused)"), **Create Vault…** or **Unlock Vault…** and **Lock Vault** (§6.2; each disabled when it can't act, and the tooltip adds "(vault locked)"), **Exit**; a double-click opens Settings. The icon is the exe's own (resource id 1, from `assets/icon/LaunchDeck.ico`), loaded at the small-icon size for the DPI, so the tray gets the 16, 20, 24 or 32 px image; the state icons arrive with M3.
 - **Icon assets** live in `assets/icon/`: `launchdeck.png` (the 512 px source), `LaunchDeck.ico` (16–256 px), `launchdeck-128.png` (the README) and `LaunchDeck.res`, the compiled resource that `apps/launchdeck/build.rs` links into the exe on Windows MSVC targets. `scripts/make-icons.py` rebuilds them all from the source (Pillow, plus `rc.exe` from the Windows SDK); the `.res` is committed so a build needs no resource compiler.
 
 ### 5.6 Prototype spikes (M0), all **⚗ SPIKE**
@@ -254,7 +255,7 @@ The owner chose **unlock without asking** as the default.
 
 | Mode | How | Portable? | Default |
 |---|---|---|---|
-| **Unlock on this PC without asking** | The vault key is also wrapped with DPAPI (`CryptProtectData`, current Windows user) into `vault\dpapi-<machine-sid-hash>.bin`. At startup the agent unwraps it with no prompt. | Per PC: the DPAPI wrap only opens for that Windows user on that PC | **Yes** |
+| **Unlock on this PC without asking** | The vault key is also wrapped with DPAPI (`CryptProtectData`, current Windows user) into `vault\dpapi-<hash>.bin`, where the hash is of this PC's `MachineGuid` and the user's SID (one file per PC and user), with optional entropy that includes the `MachineGuid` so a copied or roaming profile can't open it on another PC. At startup the agent unwraps it with no prompt. | Per PC: the DPAPI wrap only opens for that Windows user on that PC | **Yes** |
 | **Ask at logon** | The agent shows a small unlock window before the startup sequence; jobs that need the vault wait. | Yes | Option |
 | **Ask when needed** | Unlock only when a job that needs it runs. | Yes | Option |
 
@@ -264,7 +265,10 @@ The owner chose **unlock without asking** as the default.
 - The trade-off is stated on the Vault page: anyone who can sign in as this Windows user on this PC can use the vault without the master password.
 
 - Wrong password: three tries, then a 30 s wait, doubling. Never a lock-out that deletes anything.
-- **Auto-lock:** after N minutes idle (default off), on Windows lock (default off), on sleep (default on). Locking zeroizes the key; mounted volumes stay mounted unless "dismount on lock" is set.
+- **Auto-lock:** after N minutes with no keyboard or mouse input (default off; Q21), on Windows lock (default off), on sleep (default on). Locking zeroizes the key; mounted volumes stay mounted unless "dismount on lock" is set.
+- **Unlocking again ✔ Decided (Q20).** In `this_pc` mode, a lock the agent made by itself (sleep, Windows lock, idle) re-unlocks silently with this PC's saved key on resume or sign-in. **Lock Vault** from the tray stays locked until the user chooses **Unlock Vault…** and types the master password. The other modes always ask.
+- **When the window appears ✔ Decided (Q22).** At start, the unlock or create window shows only when a job uses a vault entry (`vault_entry` or `secret_env`). Otherwise the tray offers **Create Vault…** (no vault yet) or **Unlock Vault…** (locked). The tray's **Lock Vault** is disabled while the vault is locked. `ask_at_logon` is the exception: it asks at every start, needed or not (Q23).
+- **Switching to an ask mode ✔ Decided (Q24).** This PC's saved key stays on disk, unused while an `ask_*` mode is set; switching back to `this_pc` unlocks without asking again. Unticking **Remember on This PC** while unlocking in `this_pc` mode is what deletes it.
 - A forgotten master password is unrecoverable, and the vault-creation screen says so. An optional **recovery key** (random, shown once, to print) wraps the vault key too.
 
 ### 6.3 Contents

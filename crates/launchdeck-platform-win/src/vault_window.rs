@@ -1,0 +1,775 @@
+//! The vault's small windows on the agent's UI thread (DESIGN §6.2, Q17,
+//! Q20–Q24): unlock, create, and show the recovery key once.
+//!
+//! Plain Win32 controls, laid out in DIPs and scaled by the window's DPI
+//! (the process is per-monitor aware, ADR-027). The window never blocks: it
+//! queues what the user did and wakes the tray's window, and the agent answers
+//! with [`set_status`] or [`start_wait`] while its worker derives the key.
+//!
+//! Events never travel in a message's `lparam`: any process can post to the
+//! tray's window, so a pointer there could come from anyone. They wait in a
+//! queue on the UI thread instead, and the message only says "look".
+//!
+//! A window's `State` is touched only inside [`with_state`], whose closures
+//! make no Win32 calls, because most calls send messages back to the window
+//! and a second `&mut State` would alias the first.
+//!
+//! Passwords are read from the edit control into zeroizing buffers and the
+//! control is cleared at once. The edit control's own buffer is freed by
+//! Windows without being wiped; that residue is accepted, as the TOML parser's
+//! is (docs/specs/vault.md §4.4).
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+use secrecy::SecretString;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, GetMonitorInfoW, HFONT, HGDIOBJ, MONITOR_DEFAULTTOPRIMARY,
+    MONITORINFO, MonitorFromWindow,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
+    CREATESTRUCTW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID, DefWindowProcW, DestroyWindow,
+    ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_READONLY, GWLP_USERDATA, GetDlgItem,
+    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HMENU, KillTimer, NONCLIENTMETRICSW,
+    PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    WM_NCCREATE, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+};
+use windows::core::{HSTRING, PCWSTR, w};
+use zeroize::Zeroizing;
+
+use crate::tray::{Ui, WM_VAULT_WINDOW};
+
+const CLASS: PCWSTR = w!("LaunchDeckVaultWindow");
+const ID_OK: i32 = 1;
+const ID_CANCEL: i32 = 2;
+const ID_PASSWORD: i32 = 10;
+const ID_CONFIRM: i32 = 11;
+const ID_REMEMBER: i32 = 12;
+const ID_RECOVERY: i32 = 13;
+const ID_WRITTEN: i32 = 14;
+const TIMER_WAIT: usize = 1;
+
+thread_local! {
+    /// The vault windows open on this (the UI) thread, for [`is_vault_window`].
+    static OPEN: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// What the user did, waiting for the tray's window to hand it on.
+    static EVENTS: RefCell<VecDeque<VaultWindowEvent>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Whether `hwnd` is an open vault window, so the message loop hands it to
+/// `IsDialogMessageW` (Tab, Enter and Esc).
+pub fn is_vault_window(hwnd: HWND) -> bool {
+    OPEN.with_borrow(|open| open.contains(&(hwnd.0 as isize)))
+}
+
+/// The queued events, oldest first (the tray's `WM_VAULT_WINDOW`).
+pub(crate) fn take_events() -> VecDeque<VaultWindowEvent> {
+    EVENTS.with_borrow_mut(std::mem::take)
+}
+
+/// What the window asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultWindowKind {
+    /// The master password. `remember` is the "Remember on This PC" box,
+    /// ticked or not; `None` leaves the box out (an `ask_*` unlock mode).
+    Unlock { remember: Option<bool> },
+    /// A new master password, typed twice.
+    Create { remember: Option<bool> },
+}
+
+/// What the user did in a vault window. No `Debug`: it holds passwords.
+pub enum VaultWindowEvent {
+    Submitted {
+        password: SecretString,
+        /// The second copy, when creating.
+        confirm: Option<SecretString>,
+        remember: bool,
+        recovery_key: bool,
+    },
+    Cancelled,
+    /// The recovery key window closed after "I Have Written It Down".
+    RecoveryKeyDone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Unlock,
+    Create,
+    Recovery,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Text,
+    Edit,
+    Check,
+    Button,
+    Key,
+}
+
+#[derive(Clone, Copy)]
+struct Control {
+    hwnd: HWND,
+    kind: Kind,
+    /// Height in DIPs.
+    height: i32,
+}
+
+struct State {
+    mode: Mode,
+    tray: HWND,
+    controls: Vec<Control>,
+    status: HWND,
+    font: HFONT,
+    mono: HFONT,
+    wait_left: u32,
+    wait_text: String,
+}
+
+/// An open vault window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VaultWindow(HWND);
+
+/// Opens a window asking for the master password, or a new one. What the
+/// user does reaches the agent as `UiEvent::VaultWindow`.
+pub fn open(ui: &Ui, kind: VaultWindowKind) -> windows::core::Result<VaultWindow> {
+    let (mode, title, remember) = match kind {
+        VaultWindowKind::Unlock { remember } => {
+            (Mode::Unlock, w!("Unlock the Vault — Launch Deck"), remember)
+        }
+        VaultWindowKind::Create { remember } => {
+            (Mode::Create, w!("Create the Vault — Launch Deck"), remember)
+        }
+    };
+    let hwnd = create(ui.hwnd(), mode, title, remember.is_some())?;
+    set_check(hwnd, ID_REMEMBER, remember.unwrap_or(false));
+    set_check(hwnd, ID_RECOVERY, true);
+    Ok(VaultWindow(hwnd))
+}
+
+/// Shows a new recovery key once (Q17). It closes only after the user ticks
+/// "I Have Written It Down"; nothing is put on the clipboard.
+pub fn show_recovery_key(ui: &Ui, key: &str) -> windows::core::Result<VaultWindow> {
+    let hwnd = create(
+        ui.hwnd(),
+        Mode::Recovery,
+        w!("Recovery Key — Launch Deck"),
+        false,
+    )?;
+    if let Some(field) = control(hwnd, ID_PASSWORD) {
+        let text = recovery_key_text(key);
+        // SAFETY: a NUL-terminated buffer that outlives the call; the control
+        // keeps its own copy (the accepted residue).
+        let _ = unsafe { SetWindowTextW(field, PCWSTR(text.as_ptr())) };
+    }
+    Ok(VaultWindow(hwnd))
+}
+
+/// The key on two lines, split after the middle group's dash, as one
+/// NUL-terminated zeroizing buffer: no plain copy of the key is made.
+fn recovery_key_text(key: &str) -> Zeroizing<Vec<u16>> {
+    let groups = key.split('-').count();
+    let break_after = groups.div_ceil(2);
+    let mut text = Zeroizing::new(Vec::with_capacity(key.len() + 3));
+    let mut dashes = 0;
+    for unit in key.encode_utf16() {
+        text.push(unit);
+        if unit == u16::from(b'-') {
+            dashes += 1;
+            if dashes == break_after {
+                text.extend_from_slice(&[u16::from(b'\r'), u16::from(b'\n')]);
+            }
+        }
+    }
+    text.push(0);
+    text
+}
+
+/// Shows a line under the fields; `busy` disables the main button while the
+/// agent works. Ends any wrong-password wait.
+pub fn set_status(window: VaultWindow, text: &str, busy: bool) {
+    let hwnd = window.0;
+    let Some(status) = with_state(hwnd, |s| {
+        s.wait_left = 0;
+        s.status
+    }) else {
+        return;
+    };
+    // SAFETY: our own window's timer and controls.
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_WAIT);
+        let _ = SetWindowTextW(status, &HSTRING::from(text));
+    }
+    enable(hwnd, ID_OK, !busy);
+    if !busy {
+        focus(hwnd, ID_PASSWORD);
+    }
+}
+
+/// Disables the main button for `seconds`, counting down under the fields
+/// (the wrong-password wait, Q16).
+pub fn start_wait(window: VaultWindow, text: &str, seconds: u32) {
+    let hwnd = window.0;
+    let Some(status) = with_state(hwnd, |s| {
+        s.wait_left = seconds;
+        s.wait_text = text.to_string();
+        s.status
+    }) else {
+        return;
+    };
+    enable(hwnd, ID_OK, false);
+    show_wait(status, text, seconds);
+    // SAFETY: a one-second timer on our own window, killed when it ends.
+    unsafe { SetTimer(Some(hwnd), TIMER_WAIT, 1000, None) };
+}
+
+pub fn close(window: VaultWindow) {
+    // SAFETY: destroying our own window; WM_DESTROY frees its state.
+    let _ = unsafe { DestroyWindow(window.0) };
+}
+
+// ---- Building the window ----
+
+fn create(
+    tray: HWND,
+    mode: Mode,
+    title: PCWSTR,
+    offer_remember: bool,
+) -> windows::core::Result<HWND> {
+    // SAFETY: GetModuleHandleW(None) is this exe.
+    let instance = unsafe { GetModuleHandleW(None)? };
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(wndproc),
+        hInstance: instance.into(),
+        lpszClassName: CLASS,
+        hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH((15 + 1) as *mut _), // COLOR_BTNFACE + 1
+        ..Default::default()
+    };
+    // SAFETY: a fully initialised class; registering twice fails harmlessly.
+    unsafe { RegisterClassW(&class) };
+    let state = Box::new(State {
+        mode,
+        tray,
+        controls: Vec::new(),
+        status: HWND::default(),
+        font: HFONT::default(),
+        mono: HFONT::default(),
+        wait_left: 0,
+        wait_text: String::new(),
+    });
+    let ptr = Box::into_raw(state);
+    // SAFETY: a top-level window of our class; the state pointer is stored in
+    // WM_NCCREATE and reclaimed in WM_DESTROY.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            CLASS,
+            title,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            0,
+            0,
+            100,
+            100,
+            None,
+            None,
+            Some(instance.into()),
+            Some(ptr.cast()),
+        )
+    };
+    let hwnd = match hwnd {
+        Ok(h) => h,
+        Err(e) => {
+            // SAFETY: no window holds the pointer: a failed create either never
+            // stored it or never reached WM_DESTROY, which is the only place
+            // that frees it.
+            drop(unsafe { Box::from_raw(ptr) });
+            return Err(e);
+        }
+    };
+    OPEN.with_borrow_mut(|open| open.push(hwnd.0 as isize));
+    build_controls(hwnd, mode, offer_remember);
+    layout(hwnd, None);
+    // SAFETY: showing and focusing our own new window.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+    focus(
+        hwnd,
+        if mode == Mode::Recovery {
+            ID_WRITTEN
+        } else {
+            ID_PASSWORD
+        },
+    );
+    Ok(hwnd)
+}
+
+fn build_controls(hwnd: HWND, mode: Mode, offer_remember: bool) {
+    let intro = match mode {
+        Mode::Unlock => "Type the master password to unlock the vault.",
+        Mode::Create => {
+            "Choose a master password for the vault that keeps your container passwords. If you forget it, only a recovery key can open the vault again."
+        }
+        Mode::Recovery => {
+            "This recovery key opens the vault if you forget the master password. Print it or write it down and keep it somewhere safe: it won't be shown again."
+        }
+    };
+    let intro_height = if mode == Mode::Unlock { 20 } else { 52 };
+    add(hwnd, Kind::Text, 0, intro, intro_height);
+    match mode {
+        Mode::Unlock | Mode::Create => {
+            add(hwnd, Kind::Text, 0, "Master Password", 18);
+            add(hwnd, Kind::Edit, ID_PASSWORD, "", 24);
+            if mode == Mode::Create {
+                add(hwnd, Kind::Text, 0, "Type It Again", 18);
+                add(hwnd, Kind::Edit, ID_CONFIRM, "", 24);
+            }
+            if offer_remember {
+                add(hwnd, Kind::Check, ID_REMEMBER, "Remember on This PC", 22);
+            }
+            if mode == Mode::Create {
+                add(hwnd, Kind::Check, ID_RECOVERY, "Make a Recovery Key", 22);
+            }
+        }
+        Mode::Recovery => {
+            add(hwnd, Kind::Key, ID_PASSWORD, "", 52);
+            add(hwnd, Kind::Check, ID_WRITTEN, "I Have Written It Down", 22);
+        }
+    }
+    let status = add(hwnd, Kind::Text, 0, "", 34);
+    with_state(hwnd, |s| s.status = status);
+    let ok = match mode {
+        Mode::Unlock => "Unlock",
+        Mode::Create => "Create",
+        Mode::Recovery => "Done",
+    };
+    add(hwnd, Kind::Button, ID_OK, ok, 26);
+    if mode != Mode::Recovery {
+        add(hwnd, Kind::Button, ID_CANCEL, "Cancel", 26);
+    } else {
+        enable(hwnd, ID_OK, false);
+    }
+}
+
+fn add(hwnd: HWND, kind: Kind, id: i32, text: &str, height: i32) -> HWND {
+    let (class, style, ex) = match kind {
+        Kind::Text => (w!("STATIC"), WINDOW_STYLE(0), WINDOW_EX_STYLE(0)),
+        Kind::Edit => (
+            w!("EDIT"),
+            WS_TABSTOP | WS_BORDER | WINDOW_STYLE((ES_PASSWORD | ES_AUTOHSCROLL) as u32),
+            WS_EX_CLIENTEDGE,
+        ),
+        Kind::Key => (
+            w!("EDIT"),
+            WS_TABSTOP | WINDOW_STYLE((ES_MULTILINE | ES_READONLY) as u32),
+            WS_EX_CLIENTEDGE,
+        ),
+        Kind::Check => (
+            w!("BUTTON"),
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            WINDOW_EX_STYLE(0),
+        ),
+        Kind::Button => {
+            let b = if id == ID_OK {
+                BS_DEFPUSHBUTTON
+            } else {
+                BS_PUSHBUTTON
+            };
+            (
+                w!("BUTTON"),
+                WS_TABSTOP | WINDOW_STYLE(b as u32),
+                WINDOW_EX_STYLE(0),
+            )
+        }
+    };
+    // SAFETY: a child control of our window; its id is passed as the menu
+    // handle, as Win32 child windows expect.
+    let child = unsafe {
+        CreateWindowExW(
+            ex,
+            class,
+            &HSTRING::from(text),
+            WS_CHILD | WS_VISIBLE | style,
+            0,
+            0,
+            10,
+            10,
+            Some(hwnd),
+            Some(HMENU(id as isize as *mut _)),
+            None,
+            None,
+        )
+    }
+    .unwrap_or_default();
+    with_state(hwnd, |s| {
+        s.controls.push(Control {
+            hwnd: child,
+            kind,
+            height,
+        })
+    });
+    child
+}
+
+/// Places every control for the window's DPI and sizes the window to fit.
+/// `suggested` is WM_DPICHANGED's rectangle.
+fn layout(hwnd: HWND, suggested: Option<RECT>) {
+    // SAFETY: our own window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let fonts = new_fonts(dpi);
+    let Some((controls, old)) = with_state(hwnd, |s| {
+        let old = match fonts {
+            Some((font, mono)) => [
+                std::mem::replace(&mut s.font, font),
+                std::mem::replace(&mut s.mono, mono),
+            ],
+            None => [HFONT::default(); 2],
+        };
+        ((s.controls.clone(), s.font, s.mono), old)
+    }) else {
+        return;
+    };
+    let (controls, font, mono) = controls;
+    let px = |dip: i32| dip * dpi as i32 / 96;
+
+    const WIDTH: i32 = 380;
+    const MARGIN: i32 = 14;
+    const BUTTON: i32 = 88;
+    let mut y = MARGIN;
+    for c in controls.iter().filter(|c| c.kind != Kind::Button) {
+        let gap = if c.kind == Kind::Edit || c.kind == Kind::Key {
+            8
+        } else {
+            2
+        };
+        place(
+            c.hwnd,
+            px(MARGIN),
+            px(y),
+            px(WIDTH - 2 * MARGIN),
+            px(c.height),
+        );
+        y += c.height + gap;
+    }
+    y += 4;
+    let mut x = WIDTH - MARGIN - BUTTON;
+    for c in controls.iter().rev().filter(|c| c.kind == Kind::Button) {
+        place(c.hwnd, px(x), px(y), px(BUTTON), px(26));
+        x -= BUTTON + 8;
+    }
+    let height = y + 26 + MARGIN;
+
+    for c in &controls {
+        let f = if c.kind == Kind::Key { mono } else { font };
+        // SAFETY: giving our own control our own font, and redrawing it.
+        unsafe {
+            SendMessageW(
+                c.hwnd,
+                WM_SETFONT,
+                Some(WPARAM(f.0 as usize)),
+                Some(LPARAM(1)),
+            )
+        };
+    }
+    // The controls use the new fonts now, so the old ones can go.
+    delete_fonts(old);
+
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: px(WIDTH),
+        bottom: px(height),
+    };
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    // SAFETY: computing our own frame size for this DPI.
+    let _ = unsafe { AdjustWindowRectExForDpi(&mut rect, style, false, WS_EX_DLGMODALFRAME, dpi) };
+    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+    let (x, y) = match suggested {
+        Some(r) => (r.left, r.top),
+        None => centred(hwnd, w, h),
+    };
+    // SAFETY: moving and sizing our own window.
+    let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+fn centred(hwnd: HWND, w: i32, h: i32) -> (i32, i32) {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the monitor our window is on (the primary one at first).
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    let work = info.rcWork;
+    (
+        work.left + (work.right - work.left - w) / 2,
+        work.top + (work.bottom - work.top - h) / 2,
+    )
+}
+
+fn place(control: HWND, x: i32, y: i32, w: i32, h: i32) {
+    // SAFETY: moving our own child control.
+    let _ = unsafe { SetWindowPos(control, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+/// Windows' message font for this DPI, and a monospaced one for the key.
+fn new_fonts(dpi: u32) -> Option<(HFONT, HFONT)> {
+    let mut metrics = NONCLIENTMETRICSW {
+        cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the struct is sized as the call expects.
+    unsafe {
+        SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS.0,
+            metrics.cbSize,
+            Some((&mut metrics as *mut NONCLIENTMETRICSW).cast()),
+            0,
+            dpi,
+        )
+    }
+    .ok()?;
+    let mut mono = metrics.lfMessageFont;
+    mono.lfHeight = mono.lfHeight * 6 / 5;
+    let face: Vec<u16> = "Consolas".encode_utf16().chain([0]).collect();
+    mono.lfFaceName = [0; 32];
+    mono.lfFaceName[..face.len()].copy_from_slice(&face);
+    // SAFETY: fonts from complete LOGFONTW structs, owned by the window state.
+    unsafe {
+        Some((
+            CreateFontIndirectW(&metrics.lfMessageFont),
+            CreateFontIndirectW(&mono),
+        ))
+    }
+}
+
+fn delete_fonts(fonts: [HFONT; 2]) {
+    for f in fonts {
+        if !f.is_invalid() {
+            // SAFETY: a font this window created and no control uses any more.
+            let _ = unsafe { DeleteObject(HGDIOBJ(f.0)) };
+        }
+    }
+}
+
+// ---- Controls ----
+
+/// Runs `f` on the window's state. `f` must make no Win32 call: most of them
+/// send messages back to this window, whose handler would then borrow the
+/// state a second time.
+fn with_state<R>(hwnd: HWND, f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    // SAFETY: GWLP_USERDATA holds our State pointer from WM_NCCREATE until
+    // WM_DESTROY clears it; only this thread uses it, and `f` can't re-enter
+    // the window, so this is the only reference while it runs.
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut State;
+    // SAFETY: as above.
+    (!ptr.is_null()).then(|| f(unsafe { &mut *ptr }))
+}
+
+fn control(hwnd: HWND, id: i32) -> Option<HWND> {
+    // SAFETY: looking up our own child by id.
+    unsafe { GetDlgItem(Some(hwnd), id) }.ok()
+}
+
+fn enable(hwnd: HWND, id: i32, on: bool) {
+    if let Some(c) = control(hwnd, id) {
+        // SAFETY: our own control.
+        let _ = unsafe { EnableWindow(c, on) };
+    }
+}
+
+fn focus(hwnd: HWND, id: i32) {
+    if let Some(c) = control(hwnd, id) {
+        // SAFETY: our own control, on our thread.
+        let _ = unsafe { SetFocus(Some(c)) };
+    }
+}
+
+fn checked(hwnd: HWND, id: i32) -> bool {
+    control(hwnd, id).is_some_and(|c| {
+        // SAFETY: asking our own checkbox its state.
+        unsafe { SendMessageW(c, BM_GETCHECK, None, None) }.0 == 1
+    })
+}
+
+fn set_check(hwnd: HWND, id: i32, on: bool) {
+    if let Some(c) = control(hwnd, id) {
+        // SAFETY: setting our own checkbox.
+        unsafe { SendMessageW(c, BM_SETCHECK, Some(WPARAM(usize::from(on))), None) };
+    }
+}
+
+/// Reads a password field into a secret and clears the field.
+fn take_secret(hwnd: HWND, id: i32) -> SecretString {
+    let Some(field) = control(hwnd, id) else {
+        return SecretString::from(String::new());
+    };
+    // SAFETY: reading our own edit control into a buffer one longer than its
+    // text, then clearing it.
+    let units = unsafe {
+        let len = GetWindowTextLengthW(field).max(0) as usize;
+        let mut buf = Zeroizing::new(vec![0u16; len + 1]);
+        let got = GetWindowTextW(field, &mut buf).max(0) as usize;
+        let _ = SetWindowTextW(field, w!(""));
+        buf.truncate(got);
+        buf
+    };
+    // Sized exactly, so turning it into a boxed str doesn't reallocate and
+    // leave a copy behind.
+    let chars: usize = char::decode_utf16(units.iter().copied())
+        .map(|c| c.map_or(3, char::len_utf8))
+        .sum();
+    let mut text = String::with_capacity(chars);
+    for c in char::decode_utf16(units.iter().copied()) {
+        text.push(c.unwrap_or(char::REPLACEMENT_CHARACTER));
+    }
+    SecretString::from(text)
+}
+
+/// Queues an event and tells the tray's window to look.
+fn post(tray: HWND, event: VaultWindowEvent) {
+    EVENTS.with_borrow_mut(|events| events.push_back(event));
+    // SAFETY: a private message with no payload to the tray's window.
+    let _ = unsafe { PostMessageW(Some(tray), WM_VAULT_WINDOW, WPARAM(0), LPARAM(0)) };
+}
+
+fn show_wait(status: HWND, text: &str, seconds: u32) {
+    let line = format!("{text} Try again in {seconds} s.");
+    // SAFETY: our own static control.
+    let _ = unsafe { SetWindowTextW(status, &HSTRING::from(line)) };
+}
+
+/// # Safety
+/// Called by Windows for our window class only.
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        // SAFETY: for WM_NCCREATE, lparam is the CREATESTRUCTW whose
+        // lpCreateParams is our State pointer.
+        let create = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
+        // SAFETY: storing it in our own window.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
+        // SAFETY: default processing.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let Some((mode, tray)) = with_state(hwnd, |s| (s.mode, s.tray)) else {
+        // SAFETY: default processing.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
+    match msg {
+        // Enter presses the main button (IsDialogMessageW asks for it).
+        DM_GETDEFID => LRESULT(((DC_HASDEFID as isize) << 16) | ID_OK as isize),
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as i32;
+            let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            let waiting = with_state(hwnd, |s| s.wait_left > 0).unwrap_or(false);
+            match (mode, id) {
+                (Mode::Recovery, ID_WRITTEN) if code == BN_CLICKED => {
+                    enable(hwnd, ID_OK, checked(hwnd, ID_WRITTEN));
+                }
+                (Mode::Recovery, ID_OK) if checked(hwnd, ID_WRITTEN) => {
+                    post(tray, VaultWindowEvent::RecoveryKeyDone);
+                    close(VaultWindow(hwnd));
+                }
+                (Mode::Unlock | Mode::Create, ID_OK) if !waiting => {
+                    let password = take_secret(hwnd, ID_PASSWORD);
+                    let confirm = (mode == Mode::Create).then(|| take_secret(hwnd, ID_CONFIRM));
+                    let event = VaultWindowEvent::Submitted {
+                        password,
+                        confirm,
+                        remember: checked(hwnd, ID_REMEMBER),
+                        recovery_key: checked(hwnd, ID_RECOVERY),
+                    };
+                    post(tray, event);
+                }
+                (Mode::Unlock | Mode::Create, ID_CANCEL) => {
+                    post(tray, VaultWindowEvent::Cancelled);
+                    close(VaultWindow(hwnd));
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            match mode {
+                Mode::Recovery if !checked(hwnd, ID_WRITTEN) => {}
+                Mode::Recovery => {
+                    post(tray, VaultWindowEvent::RecoveryKeyDone);
+                    close(VaultWindow(hwnd));
+                }
+                _ => {
+                    post(tray, VaultWindowEvent::Cancelled);
+                    close(VaultWindow(hwnd));
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_WAIT => {
+            let Some((left, status, text)) = with_state(hwnd, |s| {
+                s.wait_left = s.wait_left.saturating_sub(1);
+                (s.wait_left, s.status, s.wait_text.clone())
+            }) else {
+                return LRESULT(0);
+            };
+            if left == 0 {
+                // SAFETY: our own timer and static control.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_WAIT);
+                    let _ = SetWindowTextW(status, w!("You can try again now."));
+                }
+                enable(hwnd, ID_OK, true);
+                focus(hwnd, ID_PASSWORD);
+            } else {
+                show_wait(status, &text, left);
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            // SAFETY: for WM_DPICHANGED, lparam is the suggested RECT.
+            let suggested = unsafe { *(lparam.0 as *const RECT) };
+            layout(hwnd, Some(suggested));
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            // SAFETY: our own timer; then the pointer is taken out of the
+            // window before the State is reclaimed, so nothing reads it again.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_WAIT);
+                let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut State;
+                OPEN.with_borrow_mut(|open| open.retain(|&h| h != hwnd.0 as isize));
+                if !ptr.is_null() {
+                    let owned = Box::from_raw(ptr);
+                    delete_fonts([owned.font, owned.mono]);
+                }
+            }
+            LRESULT(0)
+        }
+        // SAFETY: default processing.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recovery_key_breaks_after_the_middle_group() {
+        let text = recovery_key_text("AAAA-BBBB-CCCC");
+        assert_eq!(String::from_utf16_lossy(&text), "AAAA-BBBB-\r\nCCCC\0");
+        let text = recovery_key_text("AAAA-BBBB-CCCC-DDDD");
+        assert_eq!(String::from_utf16_lossy(&text), "AAAA-BBBB-\r\nCCCC-DDDD\0");
+    }
+}
