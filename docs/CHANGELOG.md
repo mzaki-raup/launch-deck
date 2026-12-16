@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- FEAT-0020's running-app check made with the owner (create, silent re-unlock, tray Lock Vault, Exit); FEAT-0019 completed
 - Unlock on this PC and the vault windows (FEAT-0020): DPAPI wraps the vault key per PC and user; the agent asks to create or unlock only when a job uses a vault entry, otherwise the tray offers Create Vault… / Unlock Vault…; Lock Vault in the tray; auto-lock on idle input, Windows lock and sleep, with a silent re-unlock only after a lock the agent made; a `[vault]` section in `config.toml`; the vault body lists remembered PCs; a `vault` log; the agent is per-monitor DPI aware
 - ADR-031 accepted by the owner: the short-lived `vault-worker` thread for unlocking
 - ROADMAP questions 20–24 answered by the owner (re-unlock after a lock, idle means no input, when the vault window appears, `ask_at_logon` always asks, a saved key stays after switching to an ask mode); FEAT-0033 filed for `--vault-add`
