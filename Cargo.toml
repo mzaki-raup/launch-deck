@@ -5,6 +5,7 @@ members = [
     "crates/launchdeck-core",
     "crates/launchdeck-platform-win",
     "crates/launchdeck-log",
+    "crates/launchdeck-vault",
 ]
 
 # The version lives here and only here; scripts/update-version.ps1 moves it.
@@ -21,3 +22,11 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 # Every unsafe block carries a `// SAFETY:` comment (.claude/rules/rust.md).
 undocumented_unsafe_blocks = "deny"
+
+# Argon2 unoptimised takes seconds per unlock in a debug build, which made the
+# vault tests and a debug --self-test slow (docs/GOTCHAS.md, Build).
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

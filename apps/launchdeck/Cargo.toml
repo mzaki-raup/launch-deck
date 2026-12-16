@@ -19,6 +19,8 @@ anyhow = "1"
 launchdeck-core = { path = "../../crates/launchdeck-core" }
 launchdeck-log = { path = "../../crates/launchdeck-log" }
 launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
+launchdeck-vault = { path = "../../crates/launchdeck-vault" }
+secrecy = "0.10"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std"] }
 

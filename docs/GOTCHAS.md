@@ -64,6 +64,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **CI runs `cargo deny check`, and its result does not depend on the branch.** A new RustSec advisory can turn yesterday's green branch red. Run it in the gate; the fix is usually `cargo update -p <crate>`, and say whether the code reaches the vulnerable path.
 - **A dependency's default features can fail `cargo deny` on a licence.** `egui`'s default `default_fonts` brought the Ubuntu font under a licence not on the allow list. Use `default-features = false` rather than an allow-list entry (ADR-009).
 - **Edition 2024 reserved keyword.** `gen` fails to parse; name it `generate`.
+- **Argon2 in a debug build is about ten times slower.** The vault tests took 39 s, and a debug `--self-test` paid it too. The root `Cargo.toml` builds `argon2` and `blake2` with `opt-level = 3` in dev builds; keep it.
 - **Items after a test module.** Appending functions after `#[cfg(test)] mod tests` fails clippy. Insert before the test module.
 - **A running app makes `cargo test` test the previous build, and it reports green.** The only sign is one `Access is denied (os error 5)` line in the build log. Stop the app before testing, and treat any "Access is denied" from cargo as "these results are from the last build".
 - **Setting `[workspace.package] version` back to one already built leaves a stale exe**; `touch` the binary's `main.rs` and rebuild.
@@ -96,7 +97,9 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Keep `jobs.toml` flat for serde.** `#[serde(tag)]`, `untagged` and `flatten` buffer the input, which throws away `Spanned` positions and silently turns off `deny_unknown_fields`. Read one flat table per job with `deny_unknown_fields`, then check the fields per kind.
 
 ## Vault and Secrets
-- Nothing recorded yet.
+- **A struct with `ZeroizeOnDrop` can't use `..Default::default()`.** It implements `Drop`, so struct-update syntax is error E0509. Build it from `default()` and assign the fields one by one.
+- **Don't put the flags byte in a key wrap's associated data.** Adding a recovery key flips it, and re-sealing the password wrap needs the password KEK, which a DPAPI unlock never has. The body's seal covers the whole header anyway (docs/specs/vault.md §4.2).
+- **A `toml` parse error quotes the text around it.** In the decrypted vault body that's a secret, so keep only the line number.
 
 ## Secure Mounts and Network Shares
 - **NULL is not an empty string for `WNetAddConnection2W`.** `""` as user and password is an explicit empty credential and gets `ERROR_ACCESS_DENIED`; a null pointer makes Windows apply the saved credential. PowerShell sends `""` for `$null` to a .NET `string` parameter (use `[NullString]::Value`), which is how spike 3 first got a false "saved credentials don't work". In Rust, pass a null `PCWSTR` (FEAT-0008).
@@ -129,6 +132,7 @@ an entry here once a spike or a bug actually shows the symptom.
 
 ## Testing
 - **A flaky test is a failure you have not localised yet.** The first red run was the honest one.
+- **Keep the gate's output in a file, not `/dev/null`.** A test step that failed once and then passed eight times couldn't be explained, because its output was thrown away. Run each step with its output in the scratchpad and keep it until the commit.
 - **`cargo test --workspace` stops at the first failing test binary**, hiding every later one. Re-run with `--no-fail-fast` before reading the summary.
 - **A finding made with a broken tool is a finding about the tool.** A resize script that reused a variable (PowerShell ignores case) asked for 65,535-pixel windows and "found" a crash. Print what the tool actually did before reporting what the app did.
 - **A test's HTTP server that serves one connection at a time can time out the next request**, only sometimes, when the client holds a keep-alive connection. Serve each connection on its own thread. (Relevant to the updater's tests.)

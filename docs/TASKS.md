@@ -404,15 +404,15 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0017
 - [x] `docs/specs/vault.md` first: the byte layout, KDF parameters, nonce rules and format version, reviewed by the owner before any code
-- [ ] `launchdeck-vault` joins the workspace: create, unlock, lock, change the master password, and the recovery key
-- [ ] A fresh random nonce on every save; temp file, flush, rename; `.bak` kept
-- [ ] Secrets are `secrecy` types; the vault key lives in `Zeroizing` and is zeroized on lock
-- [ ] A wrong password gets a backoff, never a lock-out that deletes or corrupts anything
-- [ ] Test: round trip, wrong-password rejection, a tampered header and a tampered body detected, re-wrap after a password change, `.bak` recovery after an interrupted save
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] `launchdeck-vault` joins the workspace: create, unlock, lock, change the master password, and the recovery key
+- [x] A fresh random nonce on every save; temp file, flush, rename; `.bak` kept
+- [x] Secrets are `secrecy` types; the vault key lives in `Zeroizing` and is zeroized on lock
+- [x] A wrong password gets a backoff, never a lock-out that deletes or corrupts anything
+- [x] Test: round trip, wrong-password rejection, a tampered header and a tampered body detected, re-wrap after a password change, `.bak` recovery after an interrupted save
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — `--self-test` round-trips a vault in memory; a vault created on disk unlocks after a restart
-- [ ] Docs: docs/specs/vault.md · DESIGN §6 · CHANGELOG · CHECKLIST
-- **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code. 2026-12-16: `docs/specs/vault.md` drafted with ADR-030 (Proposed) and ROADMAP Q16–Q19, approved by the owner on 2026-12-16 with ADR-030 and the proposed answers to Q16–Q19. Argon2id timed on the owner's PC (i7-1360P, release build): 64 MiB × 3 passes 0.10 s, 256 MiB × 4 passes 0.49 s, 19 MiB × 1 pass 0.01 s.
+- [x] Docs: docs/specs/vault.md · DESIGN §6 · CHANGELOG · CHECKLIST
+- **Notes:** Anything §6 leaves open (auto-lock timing, how the recovery key is shown) goes to ROADMAP as Q16 onward, not into code. 2026-12-16: `docs/specs/vault.md` drafted with ADR-030 (Proposed) and ROADMAP Q16–Q19, approved by the owner on 2026-12-16 with ADR-030 and the proposed answers to Q16–Q19. Argon2id timed on the owner's PC (i7-1360P, release build): 64 MiB × 3 passes 0.10 s, 256 MiB × 4 passes 0.49 s, 19 MiB × 1 pass 0.01 s. 2026-12-16: `launchdeck-vault` built to the spec: format 1, the two wraps, save with `.tmp` and `.bak`, crash recovery, password change, recovery key, entries, and the wrong-password `Backoff` (tested here, used by FEAT-0020's window). 22 tests, including every header byte flipped, crash recovery at each save step, and the committed fixture `tests/fixtures/format1.ldv` (made by `examples/make_fixture.rs`). `--self-test` round-trips a vault in memory. **App box open:** a vault created on disk and unlocked after a restart needs the unlock window (FEAT-0020, Q19), because a secret can't go on the command line. **Gate:** green, but one run of the test step failed first, with its output discarded, and eight runs after it passed; the cause is unknown and the gate now keeps its log. Argon2 is built optimised in dev builds (root `Cargo.toml`); unoptimised, the vault tests took 39 s instead of 4 s.
 
 ### FEAT-0020 · Unlock on this PC (DPAPI), the unlock window and auto-lock
 - **State:** Pending · **Spec:** docs/DESIGN.md §6 · ADR-016 · **Milestone:** M1

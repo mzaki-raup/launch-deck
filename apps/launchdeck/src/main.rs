@@ -180,6 +180,12 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
         Err(e) => return fail("jobs", &e),
     }
 
+    begin("vault");
+    match vault_round_trip() {
+        Ok(()) => println!("self-test: vault ok (round trip in memory)"),
+        Err(e) => return fail("vault", &e),
+    }
+
     begin("logging");
     let handle = match start_logging(&exe, &dd, &config) {
         Ok(h) => h,
@@ -198,6 +204,45 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
 
     println!("self-test: passed");
     ExitCode::SUCCESS
+}
+
+/// Creates a vault in memory with a test fixture password, seals it, opens
+/// it again and reads the entry back. Writes nothing (DESIGN §3).
+fn vault_round_trip() -> anyhow::Result<()> {
+    use launchdeck_vault::{Credential, Entry, EntryKind, KdfParams, Vault};
+    use secrecy::{ExposeSecret, SecretString};
+
+    let password = SecretString::from("test-password-self-test");
+    let mut vault = Vault::create(&password, KdfParams::MINIMUM)?;
+    vault.put(Entry {
+        id: "self-test".into(),
+        created: String::new(),
+        changed: String::new(),
+        notes: None,
+        kind: EntryKind::GenericSecret {
+            value: SecretString::from("test-password-self-test-value"),
+        },
+    })?;
+    let bytes = vault.to_bytes()?;
+    let opened = Vault::from_bytes(
+        &bytes,
+        &Credential::Password(&password),
+        "the self-test vault",
+    )?;
+    let read_back = match opened.entry("self-test").map(|e| &e.kind) {
+        Some(EntryKind::GenericSecret { value }) => {
+            value.expose_secret() == "test-password-self-test-value"
+        }
+        _ => false,
+    };
+    if !read_back {
+        bail!("the entry didn't read back");
+    }
+    let wrong = SecretString::from("test-password-self-test-wrong");
+    if Vault::from_bytes(&bytes, &Credential::Password(&wrong), "the self-test vault").is_ok() {
+        bail!("a wrong password opened the vault");
+    }
+    Ok(())
 }
 
 #[cfg(debug_assertions)]

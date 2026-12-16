@@ -53,7 +53,7 @@ Last updated: 2026-12-13
 | Scheduler, conditions, catch-up | Pending |FEAT-0023 |
 | Runner and retry policy | Pending |FEAT-0024 |
 | Run history | Pending |FEAT-0025 |
-| Vault and unlock window | Pending |FEAT-0017, FEAT-0019, FEAT-0020 |
+| Vault and unlock window | In-Progress |FEAT-0017, FEAT-0019, FEAT-0020 |
 | Mount jobs (VeraCrypt, shares) | Pending |FEAT-0026, FEAT-0027, FEAT-0015 |
 | Script macros and runtimes | Pending |FEAT-0022, FEAT-0028 |
 | Startup sequence, journal, Start with Windows | Pending |FEAT-0029 |
