@@ -254,8 +254,30 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
         Err(e) => return fail("vault", &e),
     }
 
+    begin("macro");
+    match echo_macro() {
+        Ok(()) => println!("self-test: macro ok (cmd /c echo)"),
+        Err(e) => return fail("macro", &e),
+    }
+
     println!("self-test: passed");
     ExitCode::SUCCESS
+}
+
+/// Runs `cmd /c echo` through the child-process helper, hidden, and reads
+/// the line back (DESIGN §3, §9.1).
+fn echo_macro() -> anyhow::Result<()> {
+    use launchdeck_platform_win::child::{self, ChildEnd, ChildSpec};
+
+    let comspec = std::env::var_os("ComSpec").context("%ComSpec% isn't set")?;
+    let mut spec = ChildSpec::new(comspec);
+    spec.raw_args = Some("/c echo launchdeck-self-test".into());
+    spec.timeout = Some(Duration::from_secs(30));
+    let out = child::run(&spec)?;
+    if out.end != ChildEnd::Exited(0) || out.stdout.text.trim() != "launchdeck-self-test" {
+        bail!("cmd ended as {:?} without echoing the test line", out.end);
+    }
+    Ok(())
 }
 
 /// Creates a vault in memory with a test fixture password, seals it, opens

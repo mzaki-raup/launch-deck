@@ -4,6 +4,8 @@
 //! pipe.
 
 #[cfg(windows)]
+pub mod child;
+#[cfg(windows)]
 mod console;
 #[cfg(windows)]
 pub mod dpapi;

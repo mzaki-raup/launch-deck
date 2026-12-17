@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The child-process helper (FEAT-0022): every child starts in a Job Object that stops its whole tree on a timeout or when the agent dies, hidden unless asked otherwise, with the last 64 KiB of stdout and stderr captured; `--self-test` now runs `cmd /c echo` through it; a test fails on any other `Command::new`; ROADMAP question 26 added (programs a script leaves running)
 - The secret-leak test (FEAT-0021): the real exe's self-test and a crash report, with every log category at `trace`, searched for any `test-password-` fixture as UTF-8 and UTF-16LE; the self-test now starts logging before its vault check
 - Dark, Light and System themes for the vault windows and the tray menu, dark by default (FEAT-0034): `[ui] theme` in `config.toml`; ROADMAP question 25 answered by the owner; ADR-032 accepted by the owner (documented Win32 calls only)
 - FEAT-0020's running-app check made with the owner (create, silent re-unlock, tray Lock Vault, Exit); FEAT-0019 completed

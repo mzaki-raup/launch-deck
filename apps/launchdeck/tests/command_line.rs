@@ -74,7 +74,7 @@ fn self_test_passes_on_a_fresh_folder_and_names_each_check_first() {
     let o = run(&["--self-test", "--data-dir", &data.to_string_lossy()]);
     let out = stdout(&o);
     assert!(o.status.success(), "{out}");
-    for check in ["data folder", "config", "jobs", "vault", "logging"] {
+    for check in ["data folder", "config", "jobs", "vault", "logging", "macro"] {
         let started = out.find(&format!("self-test: {check} ...")).expect("named");
         let verdict = out
             .find(&format!("self-test: {check} ok"))

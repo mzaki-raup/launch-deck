@@ -98,7 +98,7 @@
 | `--self-test` | Headless smoke check for CI and the gate: resolve the data folder, start logging, load and validate `config.toml` and `jobs.toml`, open the state database, round-trip a vault in memory with a test password, plan a dry-run sync between two temporary folders, run a `cmd /c echo` macro, exit non-zero on any failure. No window, no tray icon, no real mount. One flushed line per check, named before its verdict. |
 | `--version`, `--help` | Print and exit. |
 
-M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until the supervisor arrives (M1), a run with no flag is the agent. An unknown option, a mode given twice or a `--data-dir` without a folder exits 2 and names the mistake. A release build has no console of its own: `--version`, `--help` and `--self-test` attach to the console of whoever started them, and a usage or startup error with no console is shown in a message box (never by `--self-test`). The self-test runs data folder → `config.toml` → logging → `jobs.toml` → vault, since logging takes its settings from the config and must be up before any secret is handled (FEAT-0021).
+M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until the supervisor arrives (M1), a run with no flag is the agent. An unknown option, a mode given twice or a `--data-dir` without a folder exits 2 and names the mistake. A release build has no console of its own: `--version`, `--help` and `--self-test` attach to the console of whoever started them, and a usage or startup error with no console is shown in a message box (never by `--self-test`). The self-test runs data folder → `config.toml` → logging → `jobs.toml` → vault → a `cmd /c echo` macro through the child-process helper (FEAT-0022), since logging takes its settings from the config and must be up before any secret is handled (FEAT-0021).
 
 **Threads inside the agent**
 
@@ -396,7 +396,11 @@ CRDT and OT (PROPOSAL §4), cloud APIs, Volume Shadow Copy, ACL/ownership copyin
 - Interpreters are resolved when the job is saved and again at run time; a missing one is a configuration error (not retried) with a message naming what was looked for. **✔ Decided (Q9):** the lookup order is the path set on the job, then `LaunchDeckData\runtimes\` (portable interpreters the user copied there, for example `runtimes\python\python.exe`), then `PATH`. The runtimes folder is only read: Launch Deck never downloads or installs a runtime.
 - Each run: working folder, arguments, environment additions (including vault `generic_secret`s by name, §6.3), window mode (`hidden` = `CREATE_NO_WINDOW`, the default; `visible`; `minimized`), timeout (default 10 min, `0` = none), and success exit codes (default `[0]`).
 - Every child is assigned to a **Job Object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so a timeout, a cancel or an agent crash kills the whole process tree.
-- stdout and stderr are captured (UTF-8, falling back to the console code page), kept as the run's last 64 KiB in the history, and written line by line to the `macro` log category.
+  - One helper starts every child (`launchdeck_platform_win::child::run`, FEAT-0022); a test fails on a `Command::new` anywhere else. The child starts suspended, joins the job, and only then runs, so nothing it starts is outside the job.
+  - The job is ended when the child exits, so a program the script left running is stopped with it (open question 26 asks whether that should change). Those programs hold the output pipes, and a run would otherwise not end until they did.
+  - Children start one at a time: pipe handles are inheritable while a child is being created, and two starts at once would hand each child the other's pipes.
+  - An error from the helper names the program only, never an argument or the environment.
+- stdout and stderr are captured (UTF-8, falling back to the OEM code page, which console programs write by default; the agent has no console to ask), each read on its own thread and kept as the run's last 64 KiB in the history, and written line by line to the `macro` log category.
 - Optional **run as admin** per job: launched through `ShellExecuteExW` with `runas`, which shows a UAC prompt every time. Output capture is not available for elevated runs, and the UI says so.
 
 ### 9.2 Input macros

@@ -55,7 +55,7 @@ Last updated: 2026-12-13
 | Run history | Pending |FEAT-0025 |
 | Vault and unlock window | In-Progress |FEAT-0017, FEAT-0019, FEAT-0020 |
 | Mount jobs (VeraCrypt, shares) | Pending |FEAT-0026, FEAT-0027, FEAT-0015 |
-| Script macros and runtimes | Pending |FEAT-0022, FEAT-0028 |
+| Script macros and runtimes | In-Progress | FEAT-0022: the child-process helper is built and tested (Job Object, timeout, captured output) and `--self-test` runs `cmd /c echo` through it; no script job runs in the agent yet. FEAT-0028 Pending |
 | Startup sequence, journal, Start with Windows | Pending |FEAT-0029 |
 | Supervisor and safe mode | Pending |FEAT-0030 |
 | Error digest and notifications | Pending |FEAT-0031 |

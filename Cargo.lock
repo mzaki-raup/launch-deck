@@ -272,6 +272,7 @@ name = "launchdeck-platform-win"
 version = "0.0.0"
 dependencies = [
  "secrecy",
+ "tempfile",
  "thiserror",
  "windows",
  "zeroize",

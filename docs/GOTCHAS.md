@@ -119,7 +119,12 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Script Macros and Child Processes
-- Nothing recorded yet.
+- **A child must join its Job Object before it runs.** Assigning it after a normal start leaves a moment in which it can start a process outside the job, which then survives a timeout. Start it with `CREATE_SUSPENDED`, assign, then resume its main thread (`ChildExt::main_thread_handle`). `child::run` does this; never spawn another way (FEAT-0022).
+- **Two threads starting children at once hand each child the other's pipes.** Pipe ends are inheritable while a child is being created, so a run's output then stays open until the *other* child exits, and the run looks hung. `child::run` starts one child at a time behind a lock of its own, whatever the standard library does inside `spawn` (not checked: the toolchain has no `rust-src`); it covers only spawns that go through the helper, so keep every spawn inside it (FEAT-0022).
+- **A program the script left running holds the output pipes open.** Reading to the end of the pipe would wait for it. `child::run` ends the job when the script exits, before collecting output (FEAT-0022, ROADMAP question 26).
+- **A child that couldn't join its job isn't stopped by closing the job.** Dropping a `std::process::Child` doesn't stop it either, so it would stay suspended for good. Kill and wait for it on that one error path (found in review, FEAT-0022).
+- **`Command::env` copies a secret into plain memory.** The standard library keeps the environment in ordinary buffers that are freed but never zeroized, and the same goes for an argument. Short of calling `CreateProcessW` directly there is no way round it; the copy lives only for the spawn (FEAT-0022).
+- **To test that a process tree is gone, have it hold a file.** `cmd /c ping -n 60 127.0.0.1 > file` keeps the file undeletable while `cmd` or `ping` lives, so the test needs no process ids. Check the test fails with the job assignment removed (FEAT-0022).
 
 ## Input Macros
 - **`SendInput` reports success for input UIPI dropped.** While an elevated window is in the foreground, every injected event is discarded, moves included, and the return value still counts them all. Verify with `GetCursorPos` after each move (FEAT-0010, ADR-027).
