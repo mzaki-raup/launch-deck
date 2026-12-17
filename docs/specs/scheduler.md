@@ -1,6 +1,6 @@
 # Spec — Scheduler
 
-**Status:** draft, waiting for the owner's review (questions 27–32) · **Last updated:** 2026-12-17 · **Source:** docs/DESIGN.md §3, §4.2, §4.3, §12.1 · **ADR:** ADR-003, ADR-029
+**Status:** accepted by the owner on 2026-12-17 (questions 27–32, all as proposed) · **Last updated:** 2026-12-17 · **Source:** docs/DESIGN.md §3, §4.2, §4.3, §12.1 · **ADR:** ADR-003, ADR-029
 **Owner crates:** `launchdeck-core` (schedules, planning, the scheduler thread, condition rules), `launchdeck-platform-win` (power, idle and clock-change signals) · **Milestone:** M1 (FEAT-0023)
 
 ## 1. Purpose
@@ -17,8 +17,8 @@ the run record (FEAT-0025). `at_startup` belongs to the startup sequence
 (FEAT-0029), and `realtime`, `hotkey` and `on_event` to later milestones.
 
 DESIGN §4.2 names the schedule forms in one line each. This spec pins what
-that line leaves open. Everything marked **Proposed** is a question for the
-owner (§10) and is not built until answered.
+that line leaves open. The points that were questions for the owner (§10) were all answered as
+proposed on 2026-12-17.
 
 ## 2. User stories
 
@@ -59,7 +59,7 @@ local clock. Several times or days are separated by commas.
 
 Anything else is a load error that shows the five forms.
 
-### 4.2 `every` (**Proposed**, question 27)
+### 4.2 `every` (decided, question 27)
 
 - The duration is as in docs/specs/jobs.md §4.5, and at least one minute.
 - Slots are counted from local midnight: `every 15m` is due at :00, :15, :30
@@ -84,14 +84,14 @@ Five fields: minute, hour, day of month, month, day of week.
   `schedule = 'cron "*/5 * * * *"'` or `schedule = "cron */5 * * * *"`.
 - An expression that can never be due (`0 0 31 2 *`) is a load error.
 
-### 4.4 Month ends (**Proposed**, question 28)
+### 4.4 Month ends (decided, question 28)
 
 `monthly 31 at 06:00` is due only in months that have a 31st, and
 `monthly 30` skips February, as cron does. `monthly last` is the last day of
 every month. A day above 28 is not a load error; the `scheduler` log says
 once, when the job is planned, which months it will skip.
 
-### 4.5 Daylight saving time (**Proposed**, question 29)
+### 4.5 Daylight saving time (decided, question 29)
 
 Every form but `every` names clock times, and twice a year a clock time is
 missing or happens twice.
@@ -122,7 +122,7 @@ clock as it reads **then** (DESIGN §4.2: "re-planning after each run").
 A due time the scheduler reaches late, but while it was running and awake
 (a busy moment, not a sleep), is fired once, late, and logged with the delay.
 
-### 5.2 Missed times (decided, Q4; details **Proposed**, question 30)
+### 5.2 Missed times (decided, Q4 and question 30)
 
 A time is **missed** when it passed while the agent wasn't running or the PC
 was asleep.
@@ -136,7 +136,7 @@ was asleep.
 - A catch-up run counts as a `schedule` trigger for retries (DESIGN §4.4).
 
 To know what was missed across a restart, the scheduler needs each job's last
-handled time from before the restart. Proposed: that is the start time of the
+handled time from before the restart. That is the start time of the
 job's latest `schedule` run in the run history, so it arrives with FEAT-0025.
 Until then catch-up works across **sleep** only (the agent remembers in
 memory), and after a restart nothing counts as missed.
@@ -152,7 +152,7 @@ Checked when a trigger fires, all of them; the first false one records
 | `path_exists` | The path exists, after token expansion | |
 | `host_reachable` | A TCP connection to port 445 opens within 2 s | |
 | `idle_for` | No keyboard or mouse input for at least that long | Windows' last-input time, as for auto-lock (Q21) |
-| `network_name` | **Proposed**, question 31 | |
+| `network_name` | Not built yet | Refused at load, naming FEAT-0035 (question 31) |
 
 `path_exists` on a dead share and `host_reachable` can each block for
 seconds, so conditions are **never** checked on the scheduler thread. The
@@ -175,7 +175,7 @@ the `scheduler` log and the outcome handed back to the scheduler.
   it on: resume from sleep (`WM_POWERBROADCAST`), a clock or time-zone change
   (`WM_TIMECHANGE`). The scheduler then rebuilds the whole plan, treats times
   that passed during a sleep as missed (§5.2), and logs why.
-- **The wait is bounded** (**Proposed**, question 32): never longer than one
+- **The wait is bounded** (decided, question 32): never longer than one
   hour, as a guard against a notification that didn't arrive. With no
   schedule at all, the thread waits for messages only.
 - **Idle cost:** between due times, no wake-ups but that hourly one. Nothing
@@ -221,7 +221,8 @@ value. It deletes and writes nothing.
 
 ## 10. Open questions
 
-These are ROADMAP questions 27–32; the answers are recorded there and here.
+ROADMAP questions 27–32, all answered by the owner on 2026-12-17: the
+proposed answer each time.
 
 27. `every`: counted from local midnight (proposed), or from when the agent
     started? And is one minute the right minimum?

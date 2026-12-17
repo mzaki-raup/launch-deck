@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
-- The scheduler spec drafted for review (`docs/specs/scheduler.md`, FEAT-0023), with ROADMAP questions 27–32
+- The scheduler spec (`docs/specs/scheduler.md`, FEAT-0023) accepted by the owner, with ROADMAP questions 27–32 answered as proposed; FEAT-0035 filed for the `network_name` condition
 - The child-process helper (FEAT-0022): every child starts in a Job Object that stops its whole tree on a timeout or when the agent dies, hidden unless asked otherwise, with the last 64 KiB of stdout and stderr captured; `--self-test` now runs `cmd /c echo` through it; a test fails on any other `Command::new`; ROADMAP question 26 added (programs a script leaves running)
 - The secret-leak test (FEAT-0021): the real exe's self-test and a crash report, with every log category at `trace`, searched for any `test-password-` fixture as UTF-8 and UTF-16LE; the self-test now starts logging before its vault check
 - Dark, Light and System themes for the vault windows and the tray menu, dark by default (FEAT-0034): `[ui] theme` in `config.toml`; ROADMAP question 25 answered by the owner; ADR-032 accepted by the owner (documented Win32 calls only)

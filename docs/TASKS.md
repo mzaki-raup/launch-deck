@@ -125,7 +125,7 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0035
+Features : FEAT-0036
 Bugs : BUG-0001
 Change Request : CR-0002
 ```
@@ -472,7 +472,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — a job due every minute runs on time; the agent shows no wake-ups between due times
 - [ ] Docs: DESIGN §4 · CHANGELOG · CHECKLIST
-- **Notes:** 2026-12-17: DESIGN §4.2 gives each schedule form one line, which leaves user-visible behaviour open, so `docs/specs/scheduler.md` was drafted first, with ROADMAP questions 27–32 (what `every` counts from, `monthly 31`, daylight saving, catch-up across a restart, `network_name`, the longest sleep). **No code until the owner answers them.** Already known to stay open after this item: catch-up after the PC was off needs the run history (FEAT-0025, Q30), "runs" in the App box needs the runner (FEAT-0024; until then a fired trigger is a log line), and `skipped` is recorded in the `scheduler` log until the run history exists.
+- **Notes:** 2026-12-17: DESIGN §4.2 gives each schedule form one line, which leaves user-visible behaviour open, so `docs/specs/scheduler.md` was drafted first, with ROADMAP questions 27–32 (what `every` counts from, `monthly 31`, daylight saving, catch-up across a restart, `network_name`, the longest sleep). The owner answered all six as proposed on 2026-12-17, and the spec is accepted. Already known to stay open after this item: catch-up after the PC was off needs the run history (FEAT-0025, Q30), "runs" in the App box needs the runner (FEAT-0024; until then a fired trigger is a log line), and `skipped` is recorded in the `scheduler` log until the run history exists.
 
 ### FEAT-0024 · The runner pool and the retry policy
 - **State:** Pending · **Spec:** docs/DESIGN.md §4.4 · §3 · **Milestone:** M1
@@ -662,5 +662,16 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - What the owner's set uses: 174 batch files outside `ARCHIVE`. All compare by time and size with ignore time shift, and each has one folder pair. 162 are mirrors in the `Differences` form with Recycle Bin deletion; 12 use the `Changes` form with permanent deletion. 131 have an include list, and 32 have excludes. Sources are on K: and D:; targets are on N:, V:, K:, D:, E: and two shares.
   - Their `.cmd` wrappers stop every target when one is missing. Launch Deck checks each target on its own (§8.4).
   - The owner's real files are never copied into the repository as fixtures.
+
+### FEAT-0035 · The `network_name` condition
+- **State:** Pending · **Spec:** docs/DESIGN.md §4.3 · docs/specs/scheduler.md §5.3 · ROADMAP Q31
+- **Depends on:** FEAT-0023
+- [ ] The connected networks' names from Windows' network list, in `launchdeck-platform-win`
+- [ ] The condition is true when one of them matches, ignoring case; `jobs.toml` accepts `network_name` again
+- [ ] Test: the rule over a fake probe; the loader accepts the key
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data` — a job with the current network's name fires, and one with another name is `skipped`
+- [ ] Docs: DESIGN §4.3 · docs/specs/jobs.md · docs/specs/scheduler.md · CHANGELOG
+- **Notes:** Filed 2026-12-17 from ROADMAP question 31: until this is built, a job that sets `network_name` is refused at load rather than loaded with a condition nothing checks.
 
 Milestones M1–M5 are filed with `/milestone M<n> start` when they begin.

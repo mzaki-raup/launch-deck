@@ -143,7 +143,7 @@ Every job has: `id` (stable, generated), `name` (unique, user-chosen), `enabled`
 | `on_event` | Session lock/unlock, resume from sleep, network change, a drive letter appearing | Windows notifications only, no polling. |
 | `manual` | Tray menu, settings app, `--run` | Always available, even in safe mode. |
 
-The schedule forms, daylight saving, month ends, missed times and the scheduler thread are pinned in [docs/specs/scheduler.md](specs/scheduler.md) (draft; questions 27–32).
+The schedule forms, daylight saving, month ends, missed times and the scheduler thread are pinned in [docs/specs/scheduler.md](specs/scheduler.md) (accepted; questions 27–32).
 
 **Missed schedules ✔ Decided (Q4).** If a `schedule` trigger's time passed while the PC was off or asleep, the job runs **once** after the startup sequence (not once per missed slot), staggered by 10 s per job. Per job: `catch_up = "once" | "skip"`.
 
