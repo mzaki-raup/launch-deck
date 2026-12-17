@@ -1,0 +1,790 @@
+//! The scheduler (DESIGN §3, §4.2; docs/specs/scheduler.md §5, §6): a
+//! min-heap of due times, the rules for times that were missed, and the
+//! thread that sleeps until the next one.
+//!
+//! [`Planner`] is the whole of the logic and never reads a clock: every call
+//! is given the time, so tests drive it without sleeping. [`Scheduler`] is
+//! the thread around it. It waits on a condition variable until the next due
+//! time or a message, reads the clock again on every wake, and reports what
+//! happened as [`Event`]s; it runs nothing itself.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+
+use crate::jobs::{CatchUp, Jobs, Trigger};
+use crate::schedule::Schedule;
+
+/// A due time reached this late or less is simply fired late. Later than
+/// this, the PC slept (or the clock jumped) over it, and it was missed.
+pub const LATE_GRACE: SignedDuration = SignedDuration::from_secs(60);
+
+/// Catch-up runs start this far apart, in `jobs.toml` order (Q4).
+pub const CATCH_UP_GAP: SignedDuration = SignedDuration::from_secs(10);
+
+/// The longest sleep while something is planned (question 32): a guard
+/// against a clock change Windows never announced.
+pub const LONGEST_SLEEP: Duration = Duration::from_secs(3600);
+
+/// Where the scheduler reads the time. The agent uses [`SystemClock`].
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Timestamp;
+    /// Read at start and after every [`Message::ClockMoved`].
+    fn time_zone(&self) -> TimeZone;
+}
+
+/// The PC's clock and Windows' current time zone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
+    }
+
+    fn time_zone(&self) -> TimeZone {
+        // jiff keeps the system zone for five minutes; a plan made just after
+        // Windows changed it must not get the old one.
+        jiff::tz::reset_system_time_zone_cache();
+        TimeZone::system()
+    }
+}
+
+/// Why the clock may have moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockMove {
+    /// The PC woke from sleep.
+    Resumed,
+    /// The clock or the time zone was changed.
+    Changed,
+}
+
+/// What the scheduler did, for the agent to act on and log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// A job's next due time, at start and after the plan was rebuilt.
+    /// `None`: nothing is due for years.
+    Planned {
+        job_id: String,
+        next: Option<Timestamp>,
+    },
+    /// A schedule trigger fired: check the job's conditions and run it.
+    Fired(Fired),
+    /// A missed time of a job with `catch_up = "skip"`.
+    MissedSkipped { job_id: String, slot: Timestamp },
+    /// A time that came due while everything was paused.
+    DroppedWhilePaused { job_id: String, slot: Timestamp },
+    /// The plan was rebuilt from the clock.
+    Rebuilt(ClockMove),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fired {
+    pub job_id: String,
+    /// The planned time this run is for.
+    pub slot: Timestamp,
+    /// One run for however many times were missed.
+    pub catch_up: bool,
+    /// How long after `slot` it fired.
+    pub late: SignedDuration,
+    /// The trigger's next planned time; `None` for a catch-up run.
+    pub next: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Entry {
+    /// One catch-up run of the job at this index.
+    CatchUp(usize),
+    /// The next time of the trigger at this index.
+    Slot(usize),
+}
+
+struct PlannedJob {
+    id: String,
+    catch_up: CatchUp,
+    /// The missed time a pending catch-up run is for.
+    missed: Option<Timestamp>,
+}
+
+struct PlannedTrigger {
+    job: usize,
+    schedule: Schedule,
+}
+
+/// The plan: every schedule trigger's next time, and what to do when the
+/// clock reaches or passes it.
+pub struct Planner {
+    jobs: Vec<PlannedJob>,
+    triggers: Vec<PlannedTrigger>,
+    /// Earliest first; ties in `jobs.toml` order.
+    heap: BinaryHeap<Reverse<(Timestamp, Entry)>>,
+    tz: TimeZone,
+    paused: bool,
+    /// When the latest catch-up run came due, so the next keeps its distance.
+    last_catch_up: Option<Timestamp>,
+}
+
+impl Planner {
+    /// Plans every enabled job's schedule triggers from `now`. Nothing
+    /// counts as missed: what passed before the agent started comes from the
+    /// run history (question 30).
+    pub fn new(jobs: &Jobs, now: Timestamp, tz: TimeZone) -> Self {
+        let mut planner = Self {
+            jobs: Vec::new(),
+            triggers: Vec::new(),
+            heap: BinaryHeap::new(),
+            tz,
+            paused: false,
+            last_catch_up: None,
+        };
+        for job in jobs.jobs.iter().filter(|j| j.enabled) {
+            let schedules: Vec<_> = job
+                .triggers
+                .iter()
+                .filter_map(|t| match t {
+                    Trigger::Schedule(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            if schedules.is_empty() {
+                continue;
+            }
+            let index = planner.jobs.len();
+            planner.jobs.push(PlannedJob {
+                id: job.id.clone(),
+                catch_up: job.catch_up,
+                missed: None,
+            });
+            planner
+                .triggers
+                .extend(schedules.into_iter().map(|schedule| PlannedTrigger {
+                    job: index,
+                    schedule,
+                }));
+        }
+        planner.plan_all(now);
+        planner
+    }
+
+    /// The earliest time anything is due, if anything is planned.
+    pub fn next_due(&self) -> Option<Timestamp> {
+        self.heap.peek().map(|Reverse((due, _))| *due)
+    }
+
+    /// Every job's next due time, for the log.
+    pub fn planned(&self) -> Vec<Event> {
+        self.jobs
+            .iter()
+            .enumerate()
+            .map(|(index, job)| Event::Planned {
+                job_id: job.id.clone(),
+                next: self.next_slot_of(index),
+            })
+            .collect()
+    }
+
+    /// The time zone the plan was made in.
+    pub fn time_zone(&self) -> &TimeZone {
+        &self.tz
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// Fires what is due at `now` and plans each fired trigger's next time
+    /// from `now`. Nothing due: nothing happens.
+    pub fn wake(&mut self, now: Timestamp) -> Vec<Event> {
+        let mut events = Vec::new();
+        loop {
+            let mut missed = false;
+            while let Some((due, entry)) = self.pop_due(now) {
+                match entry {
+                    Entry::CatchUp(job) => {
+                        self.last_catch_up = Some(due);
+                        let slot = self.jobs[job].missed.take().unwrap_or(due);
+                        events.push(if self.paused {
+                            self.dropped(job, slot)
+                        } else {
+                            Event::Fired(Fired {
+                                job_id: self.jobs[job].id.clone(),
+                                slot,
+                                catch_up: true,
+                                late: now.duration_since(slot),
+                                next: None,
+                            })
+                        });
+                    }
+                    Entry::Slot(trigger) => {
+                        let job = self.triggers[trigger].job;
+                        let next = self.plan(trigger, now);
+                        let late = now.duration_since(due);
+                        if self.paused {
+                            events.push(self.dropped(job, due));
+                        } else if late <= LATE_GRACE {
+                            events.push(Event::Fired(Fired {
+                                job_id: self.jobs[job].id.clone(),
+                                slot: due,
+                                catch_up: false,
+                                late,
+                                next,
+                            }));
+                        } else if self.jobs[job].catch_up == CatchUp::Skip {
+                            events.push(Event::MissedSkipped {
+                                job_id: self.jobs[job].id.clone(),
+                                slot: due,
+                            });
+                        } else if self.jobs[job].missed.is_none() {
+                            // One run per job, however many times it missed.
+                            self.jobs[job].missed = Some(due);
+                            missed = true;
+                        }
+                    }
+                }
+            }
+            if !missed {
+                return events;
+            }
+            self.stagger_catch_ups(now);
+        }
+    }
+
+    /// The clock may have moved: catches up on what it moved over, then
+    /// plans everything again from `now` in `tz`.
+    pub fn clock_moved(&mut self, now: Timestamp, tz: TimeZone, why: ClockMove) -> Vec<Event> {
+        let mut events = self.wake(now);
+        self.tz = tz;
+        self.plan_all(now);
+        events.push(Event::Rebuilt(why));
+        events.extend(self.planned());
+        events
+    }
+
+    fn pop_due(&mut self, now: Timestamp) -> Option<(Timestamp, Entry)> {
+        let Reverse((due, _)) = self.heap.peek()?;
+        if *due > now {
+            return None;
+        }
+        self.heap.pop().map(|Reverse(entry)| entry)
+    }
+
+    fn dropped(&self, job: usize, slot: Timestamp) -> Event {
+        Event::DroppedWhilePaused {
+            job_id: self.jobs[job].id.clone(),
+            slot,
+        }
+    }
+
+    /// Plans a trigger's next time after `now`.
+    fn plan(&mut self, trigger: usize, now: Timestamp) -> Option<Timestamp> {
+        let next = self.triggers[trigger].schedule.next_after(now, &self.tz)?;
+        if next <= now {
+            // Never: a time that isn't later would fire again at once, for
+            // ever. Better one trigger unplanned until the next rebuild.
+            return None;
+        }
+        self.heap.push(Reverse((next, Entry::Slot(trigger))));
+        Some(next)
+    }
+
+    /// Drops the plan and makes it again from `now`. Catch-up runs that are
+    /// still waiting keep their place, timed from `now`.
+    fn plan_all(&mut self, now: Timestamp) {
+        self.heap.clear();
+        for trigger in 0..self.triggers.len() {
+            self.plan(trigger, now);
+        }
+        self.stagger_catch_ups(now);
+    }
+
+    /// Queues every waiting catch-up run [`CATCH_UP_GAP`] apart, in
+    /// `jobs.toml` order: the first at `now`, or a gap after the latest one
+    /// that already came due.
+    fn stagger_catch_ups(&mut self, now: Timestamp) {
+        self.heap
+            .retain(|Reverse((_, entry))| !matches!(entry, Entry::CatchUp(_)));
+        let mut at = self
+            .last_catch_up
+            .filter(|last| *last <= now)
+            .and_then(|last| last.checked_add(CATCH_UP_GAP).ok())
+            .map_or(now, |after_gap| after_gap.max(now));
+        for (index, job) in self.jobs.iter().enumerate() {
+            if job.missed.is_some() {
+                self.heap.push(Reverse((at, Entry::CatchUp(index))));
+                at = at.checked_add(CATCH_UP_GAP).unwrap_or(at);
+            }
+        }
+    }
+
+    fn next_slot_of(&self, job: usize) -> Option<Timestamp> {
+        self.heap
+            .iter()
+            .filter_map(|Reverse((due, entry))| match entry {
+                Entry::Slot(t) if self.triggers[*t].job == job => Some(*due),
+                _ => None,
+            })
+            .min()
+    }
+}
+
+/// Ends the process if the thread that holds it is unwinding from a panic.
+/// For threads the agent can't do without.
+pub struct ExitOnPanic;
+
+impl Drop for ExitOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            std::process::exit(101);
+        }
+    }
+}
+
+/// A message to the scheduler thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Message {
+    Stop,
+    /// Tray **Pause All**.
+    Paused(bool),
+    ClockMoved(ClockMove),
+}
+
+struct Shared {
+    inbox: Mutex<Vec<Message>>,
+    wake: Condvar,
+}
+
+/// The scheduler thread. Dropping it stops the thread.
+pub struct Scheduler {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Scheduler {
+    /// Starts the `scheduler` thread. `on_event` runs on that thread, so it
+    /// must only hand events on (a channel, a log line), never do the work.
+    pub fn start(
+        jobs: &Jobs,
+        clock: Arc<dyn Clock>,
+        mut on_event: impl FnMut(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared {
+            inbox: Mutex::new(Vec::new()),
+            wake: Condvar::new(),
+        });
+        let mut planner = Planner::new(jobs, clock.now(), clock.time_zone());
+        let thread_shared = Arc::clone(&shared);
+        let thread = std::thread::Builder::new()
+            .name("scheduler".into())
+            .spawn(move || {
+                // A scheduler that died quietly would leave an agent that
+                // looks alive and never runs anything again. The panic hook
+                // has written its report by now; end the process, so the
+                // supervisor restarts it (docs/specs/scheduler.md §8).
+                let _exit_if_panicking = ExitOnPanic;
+                planner.planned().into_iter().for_each(&mut on_event);
+                loop {
+                    // The clock is read again on every wake, whatever woke us.
+                    let now = clock.now();
+                    // And the zone: a change Windows never announced is
+                    // found at the next wake, the hourly one at the latest.
+                    let tz = clock.time_zone();
+                    if tz != *planner.time_zone() {
+                        planner
+                            .clock_moved(now, tz, ClockMove::Changed)
+                            .into_iter()
+                            .for_each(&mut on_event);
+                    }
+                    planner.wake(now).into_iter().for_each(&mut on_event);
+                    let sleep = planner.next_due().map(|due| {
+                        Duration::try_from(due.duration_since(now))
+                            .unwrap_or(Duration::ZERO)
+                            .min(LONGEST_SLEEP)
+                    });
+                    for message in thread_shared.wait(sleep) {
+                        match message {
+                            Message::Stop => return,
+                            Message::Paused(paused) => planner.set_paused(paused),
+                            Message::ClockMoved(why) => planner
+                                .clock_moved(clock.now(), clock.time_zone(), why)
+                                .into_iter()
+                                .for_each(&mut on_event),
+                        }
+                    }
+                }
+            })?;
+        Ok(Self {
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn send(&self, message: Message) {
+        self.shared
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(message);
+        self.shared.wake.notify_one();
+    }
+}
+
+impl Drop for Scheduler {
+    fn drop(&mut self) {
+        self.send(Message::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Shared {
+    /// Sleeps until a message arrives or `sleep` passes, and takes the
+    /// messages. `None` sleeps until a message: with nothing planned there is
+    /// nothing to wake for.
+    fn wait(&self, sleep: Option<Duration>) -> Vec<Message> {
+        let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        if inbox.is_empty() {
+            inbox = match sleep {
+                Some(sleep) => {
+                    self.wake
+                        .wait_timeout(inbox, sleep)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => self.wake.wait(inbox).unwrap_or_else(|e| e.into_inner()),
+            };
+        }
+        std::mem::take(&mut *inbox)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    fn ts(text: &str) -> Timestamp {
+        text.parse().expect("a timestamp")
+    }
+
+    fn load(body: &str) -> Jobs {
+        let dir = tempfile::tempdir().expect("temp folder");
+        std::fs::write(dir.path().join(jobs::FILE_NAME), body).expect("written");
+        jobs::load(dir.path()).expect("the jobs load")
+    }
+
+    fn job(id: &str, extra: &str, triggers: &str) -> String {
+        format!(
+            "[[job]]\nid = \"{id}\"\nname = \"{id}\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\n{extra}\ntriggers = [{triggers}]\n\n"
+        )
+    }
+
+    fn fired(events: &[Event]) -> Vec<(&str, String, bool)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Fired(f) => Some((f.job_id.as_str(), f.slot.to_string(), f.catch_up)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nothing_fires_before_its_time_and_each_time_fires_once() {
+        let jobs = load(&job("a", "", "{ schedule = \"daily at 09:00, 18:00\" }"));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T09:00:00Z")));
+        assert_eq!(p.wake(ts("2026-06-01T08:59:59Z")), []);
+
+        let events = p.wake(ts("2026-06-01T09:00:00.2Z"));
+        assert_eq!(
+            events,
+            [Event::Fired(Fired {
+                job_id: "a".into(),
+                slot: ts("2026-06-01T09:00:00Z"),
+                catch_up: false,
+                late: SignedDuration::from_millis(200),
+                next: Some(ts("2026-06-01T18:00:00Z")),
+            })]
+        );
+        assert_eq!(p.wake(ts("2026-06-01T09:00:01Z")), []);
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T18:00:00Z")));
+    }
+
+    #[test]
+    fn disabled_jobs_and_other_triggers_are_not_planned() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("off", "enabled = false", "{ schedule = \"every 1m\" }"),
+            job("startup", "", "{ at_startup = true }")
+        ));
+        let p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        assert_eq!(p.next_due(), None);
+        assert_eq!(p.planned(), []);
+    }
+
+    #[test]
+    fn jobs_due_together_fire_in_file_order() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("first", "", "{ schedule = \"daily at 09:00\" }"),
+            job("second", "", "{ schedule = \"cron 0 9 * * *\" }")
+        ));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        let events = p.wake(ts("2026-06-01T09:00:00Z"));
+        assert_eq!(
+            fired(&events),
+            [
+                ("first", "2026-06-01T09:00:00Z".to_string(), false),
+                ("second", "2026-06-01T09:00:00Z".to_string(), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_little_late_is_fired_late_not_caught_up() {
+        let jobs = load(&job(
+            "a",
+            "catch_up = \"skip\"",
+            "{ schedule = \"every 1m\" }",
+        ));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        let events = p.wake(ts("2026-06-01T08:01:45Z"));
+        assert_eq!(
+            fired(&events),
+            [("a", "2026-06-01T08:01:00Z".to_string(), false)]
+        );
+        // The next time is planned from the clock as read, so 08:02 is next.
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T08:02:00Z")));
+    }
+
+    #[test]
+    fn missed_times_run_once_per_job_ten_seconds_apart() {
+        let jobs = load(&format!(
+            "{}{}{}{}",
+            job("hourly", "", "{ schedule = \"every 1h\" }"),
+            job(
+                "skipper",
+                "catch_up = \"skip\"",
+                "{ schedule = \"every 1h\" }"
+            ),
+            job(
+                "twice",
+                "",
+                "{ schedule = \"daily at 10:00\" }, { schedule = \"daily at 11:00\" }"
+            ),
+            job("later", "", "{ schedule = \"daily at 23:00\" }"),
+        ));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:30:00Z"), TimeZone::UTC);
+        // The PC slept from 08:30 to 12:20: four hourly times, both of
+        // "twice"'s, none of "later"'s.
+        let woke = ts("2026-06-01T12:20:00Z");
+        let events = p.clock_moved(woke, TimeZone::UTC, ClockMove::Resumed);
+        assert_eq!(
+            fired(&events),
+            [("hourly", "2026-06-01T09:00:00Z".to_string(), true)]
+        );
+        assert!(events.contains(&Event::MissedSkipped {
+            job_id: "skipper".into(),
+            slot: ts("2026-06-01T09:00:00Z")
+        }));
+        assert!(events.contains(&Event::Rebuilt(ClockMove::Resumed)));
+        assert!(events.contains(&Event::Planned {
+            job_id: "hourly".into(),
+            next: Some(ts("2026-06-01T13:00:00Z"))
+        }));
+
+        // "twice" follows 10 s later, once for its two missed times.
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T12:20:10Z")));
+        assert_eq!(p.wake(ts("2026-06-01T12:20:09Z")), []);
+        let events = p.wake(ts("2026-06-01T12:20:10Z"));
+        assert_eq!(
+            fired(&events),
+            [("twice", "2026-06-01T10:00:00Z".to_string(), true)]
+        );
+        // Then only the ordinary plan is left.
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T13:00:00Z")));
+        let events = p.wake(ts("2026-06-01T13:00:00Z"));
+        assert_eq!(
+            fired(&events),
+            [
+                ("hourly", "2026-06-01T13:00:00Z".to_string(), false),
+                ("skipper", "2026-06-01T13:00:00Z".to_string(), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missed_time_found_without_a_resume_notice_is_still_caught_up() {
+        // The hourly wake, or the timer itself, can find it first.
+        let jobs = load(&job("a", "", "{ schedule = \"daily at 09:00\" }"));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        let events = p.wake(ts("2026-06-03T07:00:00Z"));
+        assert_eq!(
+            fired(&events),
+            [("a", "2026-06-01T09:00:00Z".to_string(), true)]
+        );
+        assert_eq!(p.next_due(), Some(ts("2026-06-03T09:00:00Z")));
+    }
+
+    #[test]
+    fn a_waiting_catch_up_survives_a_second_clock_notice() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("a", "", "{ schedule = \"every 1h\" }"),
+            job("b", "", "{ schedule = \"every 1h\" }")
+        ));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:30:00Z"), TimeZone::UTC);
+        let events = p.clock_moved(
+            ts("2026-06-01T12:20:00Z"),
+            TimeZone::UTC,
+            ClockMove::Resumed,
+        );
+        assert_eq!(fired(&events).len(), 1);
+        // Windows often sends a clock change right after a resume.
+        let events = p.clock_moved(
+            ts("2026-06-01T12:20:01Z"),
+            TimeZone::UTC,
+            ClockMove::Changed,
+        );
+        assert_eq!(fired(&events), []);
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T12:20:10Z")));
+        let events = p.wake(ts("2026-06-01T12:20:10Z"));
+        assert_eq!(
+            fired(&events),
+            [("b", "2026-06-01T09:00:00Z".to_string(), true)]
+        );
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T13:00:00Z")));
+    }
+
+    #[test]
+    fn a_clock_set_back_or_a_new_time_zone_plans_again() {
+        let jobs = load(&job("a", "", "{ schedule = \"daily at 09:00\" }"));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:00:00Z"), TimeZone::UTC);
+        // Back a day: nothing fires, and the plan follows the clock.
+        let events = p.clock_moved(
+            ts("2026-05-31T08:00:00Z"),
+            TimeZone::UTC,
+            ClockMove::Changed,
+        );
+        assert_eq!(fired(&events), []);
+        assert_eq!(p.next_due(), Some(ts("2026-05-31T09:00:00Z")));
+        // To New York: 09:00 there is 13:00 UTC in summer.
+        let ny = TimeZone::get("America/New_York").expect("New York");
+        p.clock_moved(ts("2026-05-31T08:00:00Z"), ny, ClockMove::Changed);
+        assert_eq!(p.next_due(), Some(ts("2026-05-31T13:00:00Z")));
+    }
+
+    #[test]
+    fn paused_times_are_dropped_not_queued() {
+        let jobs = load(&job("a", "", "{ schedule = \"every 1h\" }"));
+        let mut p = Planner::new(&jobs, ts("2026-06-01T08:30:00Z"), TimeZone::UTC);
+        p.set_paused(true);
+        assert_eq!(
+            p.wake(ts("2026-06-01T09:00:00Z")),
+            [Event::DroppedWhilePaused {
+                job_id: "a".into(),
+                slot: ts("2026-06-01T09:00:00Z")
+            }]
+        );
+        p.set_paused(false);
+        assert_eq!(p.wake(ts("2026-06-01T09:30:00Z")), []);
+        assert_eq!(p.next_due(), Some(ts("2026-06-01T10:00:00Z")));
+    }
+
+    /// A clock the test sets, which counts how often it is read.
+    struct TestClock {
+        now: Mutex<Timestamp>,
+        reads: AtomicUsize,
+    }
+
+    impl TestClock {
+        /// Waits for the clock to have been read `reads` times (at start,
+        /// and on the thread's first wake), then checks that a sleeping
+        /// thread reads it no more.
+        fn settles_at(&self, reads: usize) {
+            let start = std::time::Instant::now();
+            while self.reads.load(Ordering::SeqCst) < reads {
+                assert!(start.elapsed() < Duration::from_secs(10), "never woke");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(self.reads.load(Ordering::SeqCst), reads, "it kept waking");
+        }
+    }
+
+    impl Clock for TestClock {
+        fn now(&self) -> Timestamp {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            *self.now.lock().expect("clock")
+        }
+
+        fn time_zone(&self) -> TimeZone {
+            TimeZone::UTC
+        }
+    }
+
+    #[test]
+    fn the_thread_sleeps_until_told_and_reads_the_clock_on_each_wake() {
+        let jobs = load(&job("a", "", "{ schedule = \"daily at 09:00\" }"));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        let scheduler = Scheduler::start(&jobs, clock.clone(), move |e| {
+            let _ = events.send(e);
+        })
+        .expect("the thread starts");
+
+        let wait = Duration::from_secs(10);
+        assert_eq!(
+            received.recv_timeout(wait),
+            Ok(Event::Planned {
+                job_id: "a".into(),
+                next: Some(ts("2026-06-01T09:00:00Z"))
+            })
+        );
+        // An hour until the next time: the thread sleeps and reads nothing.
+        clock.settles_at(2);
+        assert!(received.try_recv().is_err());
+
+        // The PC "slept" past 09:00 by two seconds and says so.
+        *clock.now.lock().expect("clock") = ts("2026-06-01T09:00:02Z");
+        scheduler.send(Message::ClockMoved(ClockMove::Resumed));
+        match received.recv_timeout(wait) {
+            Ok(Event::Fired(f)) => {
+                assert_eq!(f.slot, ts("2026-06-01T09:00:00Z"));
+                assert!(!f.catch_up);
+            }
+            other => panic!("expected the 09:00 run, got {other:?}"),
+        }
+        assert_eq!(
+            received.recv_timeout(wait),
+            Ok(Event::Rebuilt(ClockMove::Resumed))
+        );
+
+        drop(scheduler); // stops and joins the thread
+        assert!(received.iter().all(|e| !matches!(e, Event::Fired(_))));
+    }
+
+    #[test]
+    fn with_nothing_planned_the_thread_waits_for_messages_only() {
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let scheduler =
+            Scheduler::start(&Jobs::default(), clock.clone(), |_| {}).expect("the thread starts");
+        clock.settles_at(2);
+        scheduler.send(Message::Paused(true));
+        drop(scheduler);
+    }
+}

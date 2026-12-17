@@ -50,7 +50,7 @@ Last updated: 2026-12-13
 | Item | State | Notes |
 |---|---|---|
 | Job model, `jobs.toml`, dependency graph | Completed |FEAT-0018 |
-| Scheduler, conditions, catch-up | Pending |FEAT-0023 |
+| Scheduler, conditions, catch-up | In-Progress | FEAT-0023: schedules, the scheduler thread, conditions and catch-up after a sleep are built and tested; in the agent, jobs due every minute fired on the minute. Nothing runs until FEAT-0024, and catch-up after the PC was off waits for FEAT-0025 |
 | Runner and retry policy | Pending |FEAT-0024 |
 | Run history | Pending |FEAT-0025 |
 | Vault and unlock window | In-Progress |FEAT-0017, FEAT-0019, FEAT-0020 |

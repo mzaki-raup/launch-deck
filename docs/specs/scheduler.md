@@ -61,7 +61,11 @@ Anything else is a load error that shows the five forms.
 
 ### 4.2 `every` (decided, question 27)
 
-- The duration is as in docs/specs/jobs.md §4.5, and at least one minute.
+- The duration is as in docs/specs/jobs.md §4.5, at least one minute, and
+  shorter than a day. A day or more is refused at load, pointing at
+  `daily at 00:00`: counted from midnight it would be due at every midnight
+  whatever its length, and `every 1d` would run twice on the 25-hour day
+  (question 33, open: refusing is the interim).
 - Slots are counted from local midnight: `every 15m` is due at :00, :15, :30
   and :45, and `every 6h` at 00:00, 06:00, 12:00 and 18:00, whenever the agent
   started. Restarting the agent doesn't move them.
@@ -108,7 +112,14 @@ So a `daily` job runs exactly once every day of the year.
 
 Schedules use Windows' current time zone, read at start and again when
 Windows reports a change (§6). A plan is never kept across a time-zone
-change: it is rebuilt.
+change: it is rebuilt. The scheduler also compares the zone on every wake,
+so a change Windows never announced is found within the hour.
+
+The zone's name is logged at start. If Windows' zone can't be read, schedules
+use UTC and the `scheduler` log says so as an error. **Known limit:** the
+zone comes from Windows' zone name alone, so with "Adjust for daylight saving
+time automatically" turned off in Windows, clock-time schedules still follow
+the zone's daylight saving and run an hour off the PC's clock in summer.
 
 ## 5. Planning, missed times and conditions
 
@@ -119,8 +130,10 @@ due time of each trigger in a min-heap of `(next_due, job_id)`. When a time
 arrives it fires the trigger, then plans that trigger's next time from the
 clock as it reads **then** (DESIGN §4.2: "re-planning after each run").
 
-A due time the scheduler reaches late, but while it was running and awake
-(a busy moment, not a sleep), is fired once, late, and logged with the delay.
+A due time the scheduler reaches up to 60 seconds late is fired once, late,
+and logged with the delay. Later than that, the PC slept over it or the clock
+jumped, and it is a missed time (§5.2), whether or not Windows' resume notice
+has arrived yet.
 
 ### 5.2 Missed times (decided, Q4 and question 30)
 
@@ -150,7 +163,7 @@ Checked when a trigger fires, all of them; the first false one records
 |---|---|---|
 | `on_ac_power = true` / `false` | Windows reports mains power (or not) | An unknown power state counts as mains |
 | `path_exists` | The path exists, after token expansion | |
-| `host_reachable` | A TCP connection to port 445 opens within 2 s | |
+| `host_reachable` | A TCP connection to port 445 opens within 2 s | A host name or address; a path (`\\nas`, `nas/share`) is refused at load. Looking the name up comes before the 2 s and can take longer when DNS is slow |
 | `idle_for` | No keyboard or mouse input for at least that long | Windows' last-input time, as for auto-lock (Q21) |
 | `network_name` | Not built yet | Refused at load, naming FEAT-0035 (question 31) |
 
@@ -199,8 +212,11 @@ value. It deletes and writes nothing.
   as "skipped: \\nas isn't reachable", not as a failure.
 - A due job whose previous run is still going is the runner's decision
   (FEAT-0024); the scheduler fires it and plans the next time regardless.
-- The scheduler thread panicking takes the agent down, so the supervisor
+- The scheduler thread or the runner thread panicking ends the agent
+  (exit code 101, after the crash report is written), so the supervisor
   restarts it (DESIGN §12); a scheduler that died quietly would be worse.
+- On Exit the runner finishes the check it is in and leaves the rest of its
+  queue, so a dead share can't hold Exit up for long.
 
 ## 9. Implementation notes
 
@@ -214,8 +230,8 @@ value. It deletes and writes nothing.
 - `launchdeck-platform-win`: the `Probe` (`GetSystemPowerStatus`,
   `GetLastInputInfo`, the TCP check), and the tray's hidden window passing on
   resume and clock changes.
-- `apps/launchdeck`: starts the scheduler after the tray is ready, stops it
-  on Exit, and until FEAT-0024 has one thread that receives fired triggers,
+- `apps/launchdeck`: starts the scheduler at start (nothing is due at the
+  moment a plan is made), stops it on Exit, and until FEAT-0024 has one thread that receives fired triggers,
   checks conditions and logs what would run.
 - New dependency: `jiff` 1.1 in `launchdeck-core` (ADR-029, accepted).
 
@@ -235,7 +251,23 @@ proposed answer each time.
 31. `network_name`: build it now (it needs Windows' network list, a COM
     interface), or refuse it at load until a later item (proposed)?
 32. The scheduler's longest sleep: one hour (proposed), or no limit?
+33. `every` with a day or more (`every 1d`, `every 2d`): refused at load for
+    now. Open: keep refusing, or count whole days from a fixed date?
 
 ## What is implemented (2026-12-17)
 
-Nothing yet. This spec is a draft for review.
+Built in FEAT-0023 and covered by tests: every schedule form and the cron
+parser, due times across daylight saving, month ends and time zones, the plan
+and its heap, missed times after a sleep (`once`, 10 s apart, and `skip`),
+pausing, re-planning on a clock notice, the scheduler thread, and the four
+conditions. `network_name` is refused at load.
+
+Seen in the running agent on a scratch data folder: jobs due every minute
+fired on the minute, 7 to 15 ms late, and a false `path_exists` was logged as
+`skipped` with its reason.
+
+Not yet: nothing runs (the runner is FEAT-0024, so a fired trigger is a log
+line); `skipped` isn't a run record, and catch-up after the PC was off isn't
+built (both FEAT-0025). Not checked in the running agent: Pause All, a real
+sleep and resume, a real clock or time-zone change, `host_reachable` against
+a real host, `idle_for`, and battery power.

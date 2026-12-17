@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The scheduler (FEAT-0023): `every`, `daily`, `weekly`, `monthly` and cron schedules on the local clock, right across daylight saving and month ends; one thread that sleeps until the next due time; one catch-up run for times missed during a sleep, or none with `catch_up = "skip"`; conditions (`on_ac_power`, `path_exists`, `host_reachable`, `idle_for`) that skip a run with the reason; re-planning after a resume or a clock change. A fired trigger is logged until the runner exists. `every` takes one minute up to 23 hours; a day or more is refused (ROADMAP question 33, open)
+- Changed: a mistyped schedule in `jobs.toml` now stops the load at its line and column, and the `network_name` condition is refused until it is built (FEAT-0035)
 - The scheduler spec (`docs/specs/scheduler.md`, FEAT-0023) accepted by the owner, with ROADMAP questions 27–32 answered as proposed; FEAT-0035 filed for the `network_name` condition
 - The child-process helper (FEAT-0022): every child starts in a Job Object that stops its whole tree on a timeout or when the agent dies, hidden unless asked otherwise, with the last 64 KiB of stdout and stderr captured; `--self-test` now runs `cmd /c echo` through it; a test fails on any other `Command::new`; ROADMAP question 26 added (programs a script leaves running)
 - The secret-leak test (FEAT-0021): the real exe's self-test and a crash report, with every log category at `trace`, searched for any `test-password-` fixture as UTF-8 and UTF-16LE; the self-test now starts logging before its vault check

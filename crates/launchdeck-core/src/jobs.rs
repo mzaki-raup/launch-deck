@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::schedule::Schedule;
 use crate::{duration, paths};
 
 /// The newest `jobs.toml` format this build understands.
@@ -68,12 +69,8 @@ pub struct Job {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
     AtStartup,
-    /// Checked by the scheduler (FEAT-0023); here only non-empty.
-    Schedule(String),
-    After {
-        job: String,
-        outcome: AfterOutcome,
-    },
+    Schedule(Schedule),
+    After { job: String, outcome: AfterOutcome },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -90,7 +87,6 @@ pub struct Conditions {
     pub path_exists: Option<String>,
     pub host_reachable: Option<String>,
     pub idle_for: Option<Duration>,
-    pub network_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -291,9 +287,9 @@ struct RawTrigger {
 struct RawConditions {
     on_ac_power: Option<bool>,
     path_exists: S<String>,
-    host_reachable: Option<String>,
+    host_reachable: S<String>,
     idle_for: S<String>,
-    network_name: Option<String>,
+    network_name: S<String>,
 }
 
 #[derive(Deserialize)]
@@ -462,13 +458,33 @@ fn check_job(
         None => Conditions::default(),
         Some(c) => {
             let c = c.get_ref();
+            if let Some(n) = &c.network_name {
+                // Refused, not loaded with a condition nothing checks (Q31).
+                return Err(at.error(
+                    n.span(),
+                    format!(
+                        "job '{id}': the network_name condition isn't built yet (FEAT-0035); this version can't use it"
+                    ),
+                ));
+            }
             check_path(at, id, "path_exists", &c.path_exists)?;
+            if let Some(h) = &c.host_reachable
+                && (h.get_ref().is_empty()
+                    || h.get_ref()
+                        .contains(|ch: char| ch.is_whitespace() || ch == '\\' || ch == '/'))
+            {
+                return Err(at.error(
+                    h.span(),
+                    format!(
+                        "job '{id}': host_reachable is a host name or address, like \"nas\" or \"192.168.1.20\", not a path"
+                    ),
+                ));
+            }
             Conditions {
                 on_ac_power: c.on_ac_power,
                 path_exists: value(&c.path_exists),
-                host_reachable: c.host_reachable.clone(),
+                host_reachable: value(&c.host_reachable),
                 idle_for: check_duration(at, &c.idle_for)?,
-                network_name: c.network_name.clone(),
             }
         }
     };
@@ -549,10 +565,10 @@ fn check_trigger(
         return Ok(Trigger::AtStartup);
     }
     if let Some(s) = &r.schedule {
-        if s.get_ref().trim().is_empty() {
-            return Err(at.error(s.span(), format!("job '{id}': the schedule is empty")));
-        }
-        return Ok(Trigger::Schedule(s.get_ref().clone()));
+        return match Schedule::parse(s.get_ref()) {
+            Ok(schedule) => Ok(Trigger::Schedule(schedule)),
+            Err(why) => Err(at.error(s.span(), format!("job '{id}': {why}"))),
+        };
     }
     let Some(after) = &r.after else {
         unreachable!("exactly one of the three trigger keys is set");
@@ -1149,5 +1165,42 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
     fn a_newer_format_is_refused() {
         let e = parse("format = 2\n", "jobs.toml").expect_err("too new");
         assert!(matches!(e, JobsError::TooNew { found: 2, .. }));
+    }
+
+    #[test]
+    fn a_bad_schedule_is_named_at_its_line() {
+        let (line, column, m) = err(&THREE.replace("daily at 09:00", "daily at 9am"));
+        let at = THREE
+            .lines()
+            .position(|l| l.contains("daily at 09:00"))
+            .expect("in the fixture")
+            + 1;
+        assert_eq!(line, at);
+        assert!(column > 1, "{column}");
+        assert!(m.contains("job 'j-script'"), "{m}");
+        assert!(m.contains("\"9am\" isn't a time"), "{m}");
+    }
+
+    #[test]
+    fn network_name_is_refused_until_it_is_built() {
+        let text = format!(
+            "{THREE}\n[[job]]\nid = \"j-net\"\nname = \"Only at home\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\nconditions = {{ network_name = \"Home\" }}\n"
+        );
+        let (line, _, m) = err(&text);
+        assert_eq!(line, text.lines().count());
+        assert!(m.contains("network_name"), "{m}");
+        assert!(m.contains("FEAT-0035"), "{m}");
+    }
+
+    #[test]
+    fn host_reachable_is_a_name_not_a_path() {
+        for bad in [r"\\\\nas", "nas/share", "my nas", ""] {
+            let text = format!(
+                "{THREE}\n[[job]]\nid = \"j-host\"\nname = \"Needs the NAS\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\nconditions = {{ host_reachable = \"{bad}\" }}\n"
+            );
+            let (line, _, m) = err(&text);
+            assert_eq!(line, text.lines().count(), "{bad}");
+            assert!(m.contains("not a path"), "{bad}: {m}");
+        }
     }
 }

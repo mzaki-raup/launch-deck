@@ -53,8 +53,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowLongPtrW,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
     WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_LBUTTONDBLCLK, WM_MEASUREITEM,
-    WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
-    WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -127,6 +127,8 @@ pub enum UiEvent {
     SessionUnlocked,
     Suspending,
     Resumed,
+    /// The clock or the time zone was changed (`WM_TIMECHANGE`).
+    ClockChanged,
     /// "Unlock Vault…" or "Create Vault…" was chosen.
     UnlockVault,
     LockVault,
@@ -207,7 +209,7 @@ impl UiWaker {
 }
 
 /// How long since the last keyboard or mouse input in this session.
-fn last_input_age() -> Duration {
+pub(crate) fn last_input_age() -> Duration {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
@@ -506,6 +508,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             | WM_HANDOVER
             | WM_WTSSESSION_CHANGE
             | WM_POWERBROADCAST
+            | WM_TIMECHANGE
             | WM_DESTROY
     ) || (msg == taskbar_created && msg != 0);
     if !ours {
@@ -599,6 +602,10 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
                 _ => {}
             }
             LRESULT(1)
+        }
+        WM_TIMECHANGE => {
+            send(hwnd, state, UiEvent::ClockChanged);
+            LRESULT(0)
         }
         WM_DESTROY => {
             let data = icon_data(hwnd);

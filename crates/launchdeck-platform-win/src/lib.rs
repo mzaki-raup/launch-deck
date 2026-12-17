@@ -14,6 +14,8 @@ mod instance;
 #[cfg(windows)]
 mod os_version;
 #[cfg(windows)]
+pub mod system;
+#[cfg(windows)]
 pub mod theme;
 #[cfg(windows)]
 pub mod tray;

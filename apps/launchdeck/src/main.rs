@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
+mod scheduling;
 mod vault_ui;
 
 use std::path::{Path, PathBuf};
@@ -12,7 +13,8 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use launchdeck_core::config::{self, Config, LogLevel, Theme};
 use launchdeck_core::data_dir::{self, DataDir};
-use launchdeck_core::jobs;
+use launchdeck_core::jobs::{self, Jobs};
+use launchdeck_core::scheduler::ClockMove;
 use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
 use launchdeck_platform_win::theme::{self, ThemeChoice};
@@ -64,9 +66,8 @@ struct Started {
     dd: DataDir,
     log: LogHandle,
     config: Config,
-    job_count: usize,
-    /// An enabled job names a vault entry (Q22).
-    jobs_use_the_vault: bool,
+    exe: PathBuf,
+    jobs: Jobs,
 }
 
 /// The agent. M0: it sits in the tray until Exit (DESIGN §3, §5.5).
@@ -105,7 +106,7 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         "agent started, version {}, data folder {}, {} jobs",
         env!("CARGO_PKG_VERSION"),
         started.dd.root().display(),
-        started.job_count
+        started.jobs.jobs.len()
     );
     let options = TrayOptions {
         tooltip: TITLE.to_string(),
@@ -126,10 +127,21 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     let mut vault = VaultUi::new(
         &started.dd.join("vault"),
         started.config.vault.clone(),
-        started.jobs_use_the_vault,
+        started.jobs.use_the_vault(),
     );
+    let tokens = scheduling::token_values(&started.exe, started.dd.root());
+    let scheduling = match scheduling::Scheduling::start(started.jobs, tokens, started.dd.root()) {
+        Ok(s) => s,
+        Err(e) => {
+            report(&format!("Launch Deck couldn't start its scheduler: {e}"));
+            return ExitCode::FAILURE;
+        }
+    };
     let result = tray::run(options, move |event, ui| match event {
-        UiEvent::PauseChanged(paused) => tracing::info!("pause all: {paused}"),
+        UiEvent::PauseChanged(paused) => {
+            tracing::info!("pause all: {paused}");
+            scheduling.paused(paused);
+        }
         UiEvent::Ready => vault.ready(ui),
         UiEvent::UnlockVault => vault.open_window(ui),
         UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
@@ -142,7 +154,11 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
                 UiEvent::SessionLocked => vault.session_locked(ui),
                 UiEvent::SessionUnlocked => vault.session_unlocked(ui),
                 UiEvent::Suspending => vault.suspending(ui),
-                UiEvent::Resumed => vault.resumed(ui),
+                UiEvent::Resumed => {
+                    vault.resumed(ui);
+                    scheduling.clock_moved(ClockMove::Resumed);
+                }
+                UiEvent::ClockChanged => scheduling.clock_moved(ClockMove::Changed),
                 _ => {}
             }
         }
@@ -170,6 +186,7 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::SessionUnlocked => "session unlocked",
         UiEvent::Suspending => "suspending",
         UiEvent::Resumed => "resumed",
+        UiEvent::ClockChanged => "the clock or the time zone changed",
         UiEvent::Exit => "exit chosen",
         UiEvent::Ready
         | UiEvent::UnlockVault
@@ -190,8 +207,8 @@ fn start(data_dir_arg: Option<PathBuf>) -> anyhow::Result<Started> {
         dd,
         log,
         config,
-        job_count: jobs.jobs.len(),
-        jobs_use_the_vault: jobs.use_the_vault(),
+        exe,
+        jobs,
     })
 }
 

@@ -27,9 +27,29 @@ pub fn parse(text: &str) -> Result<Duration, String> {
     seconds.map(Duration::from_secs).ok_or_else(bad)
 }
 
+/// A duration as it would be written: the largest unit that divides it
+/// (`"10m"`, `"90s"`), whole seconds at the least.
+pub fn show(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    for (unit, size) in [("d", 86_400), ("h", 3600), ("m", 60)] {
+        if seconds >= size && seconds.is_multiple_of(size) {
+            return format!("{}{unit}", seconds / size);
+        }
+    }
+    format!("{seconds}s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_writes_what_parse_reads() {
+        for text in ["0s", "45s", "90s", "10m", "2h", "36h", "1d"] {
+            assert_eq!(show(parse(text).expect(text)), text);
+        }
+        assert_eq!(show(Duration::from_millis(2500)), "2s");
+    }
 
     #[test]
     fn every_unit_and_zero() {
