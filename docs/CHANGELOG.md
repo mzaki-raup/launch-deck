@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- Fixed a test that failed on Forgejo CI, where the service account has no Desktop folder (FEAT-0023)
 - **Run Job** in the tray menu (FEAT-0036): lists the enabled jobs and runs the one chosen once, without retries
 - The runner pool and the retry policy (FEAT-0024): fired triggers now run, on two to four runner threads. A failed run is retried 3 times (5 for real time, never for a manual run), a delay apart; the next trigger drops pending retries. A job waits for a dependency that is running and is `blocked`, naming it, when the dependency failed or hasn't run. `after` triggers fire when a job ends. A job never runs twice at once. Exit stops running scripts at once. Only inline `cmd` commands run so far
 - `config.toml` gains `[retry]` with `scheduled_delay` and `realtime_delay`; the retry counts are fixed (ROADMAP question 36)

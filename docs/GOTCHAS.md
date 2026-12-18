@@ -156,6 +156,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **serde reads a struct from a JSON array as well as from an object**, and `deny_unknown_fields` doesn't stop it. Where a field must be a table or object, check the shape first.
 
 ## Testing
+- **A test must not assume the account has a Desktop.** The Forgejo runner is a Windows service, and its account has no Desktop folder, so `SHGetKnownFolderPath(FOLDERID_Desktop)` fails there while it works locally and on GitHub. A test of a per-user folder accepts "none". Forgejo CI was red for three pushes over this; its log is public at `<repo>/actions/runs/<n>/jobs/0/logs`, so read it after every push (FEAT-0023).
 - **A flaky test is a failure you have not localised yet.** The first red run was the honest one.
 - **Never assert that a short byte string is absent from ciphertext.** The vault's leak test looked for the 2-byte ids `c1` and `t1` in a kilobyte of random bytes, and failed 11 times in 200 runs. Look for markers of 6 bytes or more.
 - **Keep the gate's output in a file, not `/dev/null`.** The run that showed that flake threw its output away, and finding it took 200 targeted runs. Keep each step's output in the scratchpad until the commit.
