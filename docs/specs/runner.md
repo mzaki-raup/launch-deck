@@ -37,7 +37,7 @@ answered as proposed on 2026-12-18.
 - `config.toml`: `[retry]` (§5.2).
 - The `scheduler` log: one line per decision (§8). From FEAT-0025 each run is
   also a record in the run history.
-- Nothing in the tray or the settings app yet.
+- The tray's **Run Job** menu starts a manual run (FEAT-0036).
 
 ## 4. From a trigger to a run
 
@@ -251,6 +251,6 @@ starting; closing the agent stopped that script at once.
 Not yet: every other script runtime, vault values in a script's environment
 and "run as admin" (FEAT-0028), mounts (FEAT-0026, FEAT-0027) — a job of
 those kinds fails at once, not retried, with a line naming the item. Nothing
-fires `at_startup` (FEAT-0029). Nothing in the app starts a manual run
-(FEAT-0036). Runs are log lines, not records (FEAT-0025), and a script's
+fires `at_startup` (FEAT-0029). A manual run is started from the tray's **Run Job** menu
+(FEAT-0036; built, not yet used on screen). Runs are log lines, not records (FEAT-0025), and a script's
 output is captured but not yet written anywhere (FEAT-0028).

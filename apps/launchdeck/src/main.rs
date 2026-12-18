@@ -129,6 +129,16 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         started.config.vault.clone(),
         started.jobs.use_the_vault(),
     );
+    // The tray's Run Job menu: the enabled jobs, in jobs.toml order.
+    let mut menu_jobs = Some(
+        started
+            .jobs
+            .jobs
+            .iter()
+            .filter(|j| j.enabled)
+            .map(|j| (j.id.clone(), j.name.clone()))
+            .collect::<Vec<_>>(),
+    );
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
@@ -147,7 +157,16 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             tracing::info!("pause all: {paused}");
             scheduling.paused(paused);
         }
-        UiEvent::Ready => vault.ready(ui),
+        UiEvent::Ready => {
+            if let Some(jobs) = menu_jobs.take() {
+                ui.set_jobs(jobs);
+            }
+            vault.ready(ui);
+        }
+        UiEvent::RunJob(id) => {
+            tracing::info!("run job chosen in the tray: '{id}'");
+            scheduling.run_now(id);
+        }
         UiEvent::UnlockVault => vault.open_window(ui),
         UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
         UiEvent::Idle => vault.lock(ui, LockReason::Idle),
@@ -194,6 +213,7 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::ClockChanged => "the clock or the time zone changed",
         UiEvent::Exit => "exit chosen",
         UiEvent::Ready
+        | UiEvent::RunJob(_)
         | UiEvent::UnlockVault
         | UiEvent::LockVault
         | UiEvent::Idle

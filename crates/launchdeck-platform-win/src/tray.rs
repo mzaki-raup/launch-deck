@@ -20,8 +20,8 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    FillRect, GetDC, GetTextExtentPoint32W, HFONT, HGDIOBJ, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    ExcludeClipRect, FillRect, GetDC, GetTextExtentPoint32W, HFONT, HGDIOBJ, ReleaseDC,
+    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
@@ -48,7 +48,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
     MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_ENABLED, MFS_GRAYED,
     MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIM_BACKGROUND, MSG, MessageBoxW, NONCLIENTMETRICSW, PostMessageW,
+    MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND, MSG, MessageBoxW, NONCLIENTMETRICSW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
     SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowLongPtrW,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
@@ -84,11 +84,14 @@ thread_local! {
     static PENDING: RefCell<VecDeque<(u32, WPARAM, LPARAM)>> = const { RefCell::new(VecDeque::new()) };
     /// The menu's font while a dark menu is open (ADR-032).
     static MENU_FONT: Cell<HFONT> = const { Cell::new(HFONT(std::ptr::null_mut())) };
+    /// The Run Job items' labels while a menu is open, for the dark menu's
+    /// drawing.
+    static MENU_JOBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The menu's labels. A dark menu is owner-drawn, and an item's data is its
 /// label's index here; 0 is the separator.
-const LABELS: [&str; 7] = [
+const LABELS: [&str; 8] = [
     "",
     "Open Settings",
     "Pause All",
@@ -96,7 +99,14 @@ const LABELS: [&str; 7] = [
     "Unlock Vault…",
     "Lock Vault",
     "Exit",
+    "Run Job",
 ];
+/// The index of "Run Job" in [`LABELS`]; it opens the submenu.
+const LABEL_RUN_JOB: usize = 7;
+/// A Run Job item's data and id: this plus its place in the list.
+const MENU_JOB_FIRST: usize = 1000;
+/// A job's name in the menu is cut in the middle beyond this many characters.
+const JOB_LABEL_MAX: usize = 48;
 /// The check-mark column of a dark menu, in DIPs.
 const MENU_CHECK_COLUMN: i32 = 28;
 
@@ -105,6 +115,8 @@ const MENU_PAUSE_ALL: usize = 2;
 const MENU_EXIT: usize = 3;
 const MENU_UNLOCK_VAULT: usize = 4;
 const MENU_LOCK_VAULT: usize = 5;
+/// The submenu's parent; choosing it does nothing.
+const MENU_RUN_JOB: usize = 6;
 
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
@@ -129,6 +141,8 @@ pub enum UiEvent {
     Resumed,
     /// The clock or the time zone was changed (`WM_TIMECHANGE`).
     ClockChanged,
+    /// A job was chosen under "Run Job": its id.
+    RunJob(String),
     /// "Unlock Vault…" or "Create Vault…" was chosen.
     UnlockVault,
     LockVault,
@@ -157,6 +171,8 @@ pub struct Ui {
     hwnd: HWND,
     vault: Cell<VaultMenu>,
     idle_limit: Cell<Option<Duration>>,
+    /// The jobs under "Run Job": id and name.
+    jobs: RefCell<Vec<(String, String)>>,
 }
 
 impl Ui {
@@ -171,6 +187,12 @@ impl Ui {
 
     pub fn set_vault_menu(&self, menu: VaultMenu) {
         self.vault.set(menu);
+    }
+
+    /// The jobs the tray's "Run Job" menu offers, as (id, name), in the
+    /// order to show them.
+    pub fn set_jobs(&self, jobs: Vec<(String, String)>) {
+        *self.jobs.borrow_mut() = jobs;
     }
 
     /// Sends [`UiEvent::Idle`] once there has been no keyboard or mouse input
@@ -270,6 +292,7 @@ pub fn run(
         hwnd: HWND::default(),
         vault: Cell::new(VaultMenu::Missing),
         idle_limit: Cell::new(None),
+        jobs: RefCell::new(Vec::new()),
     };
     if remove_stale_icon(&options.state_file) {
         on_event(UiEvent::StaleIconRemoved, &ui);
@@ -658,9 +681,17 @@ fn show_settings_placeholder(hwnd: HWND) {
 
 fn show_menu(hwnd: HWND, state: &mut State) {
     let dark = crate::theme::is_dark();
-    let Some(menu) = build_menu(state.paused, state.ui.vault.get(), dark) else {
+    let jobs: Vec<String> = state
+        .ui
+        .jobs
+        .borrow()
+        .iter()
+        .map(|(_, name)| job_label(name))
+        .collect();
+    let Some(menu) = build_menu(state.paused, state.ui.vault.get(), &jobs, dark) else {
         return;
     };
+    MENU_JOBS.set(jobs);
     if dark {
         MENU_FONT.set(menu_font(hwnd));
     }
@@ -684,6 +715,7 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         let _ = DestroyMenu(menu);
         id.0 as usize
     };
+    MENU_JOBS.take();
     let font = MENU_FONT.replace(HFONT::default());
     if !font.is_invalid() {
         // SAFETY: the menu is gone, so nothing draws with its font any more.
@@ -698,6 +730,12 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         }
         MENU_UNLOCK_VAULT => send(hwnd, state, UiEvent::UnlockVault),
         MENU_LOCK_VAULT => send(hwnd, state, UiEvent::LockVault),
+        job if job >= MENU_JOB_FIRST => {
+            let id = chosen_job(&state.ui.jobs.borrow(), job);
+            if let Some(id) = id {
+                send(hwnd, state, UiEvent::RunJob(id));
+            }
+        }
         MENU_EXIT => {
             send(hwnd, state, UiEvent::Exit);
             // Not DestroyWindow here: WM_DESTROY would arrive while this
@@ -710,7 +748,68 @@ fn show_menu(hwnd: HWND, state: &mut State) {
     }
 }
 
-fn build_menu(paused: bool, vault: VaultMenu, dark: bool) -> Option<HMENU> {
+/// The id of the job behind a chosen Run Job item.
+fn chosen_job(jobs: &[(String, String)], chosen: usize) -> Option<String> {
+    let (id, _) = jobs.get(chosen.checked_sub(MENU_JOB_FIRST)?)?;
+    Some(id.clone())
+}
+
+/// A job's name as a menu label: cut in the middle when long, and with `&`
+/// doubled, which a menu would otherwise read as "underline the next letter".
+fn job_label(name: &str) -> String {
+    let count = name.chars().count();
+    let shown = if count > JOB_LABEL_MAX {
+        let head = (JOB_LABEL_MAX - 1) / 2;
+        let tail = JOB_LABEL_MAX - 1 - head;
+        let start: String = name.chars().take(head).collect();
+        let end: String = name.chars().skip(count - tail).collect();
+        format!("{start}…{end}")
+    } else {
+        name.to_string()
+    };
+    shown.replace('&', "&&")
+}
+
+/// The "Run Job" submenu: one item per job, in the order given.
+fn build_jobs_menu(jobs: &[String], dark: bool) -> Option<HMENU> {
+    // SAFETY: as in build_menu; the parent menu owns this one once it is
+    // attached, and destroys it.
+    unsafe {
+        let menu = CreatePopupMenu().ok()?;
+        for (position, label) in jobs.iter().enumerate() {
+            let mut text: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let item = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING,
+                fType: if dark {
+                    MFT_STRING | MFT_OWNERDRAW
+                } else {
+                    MFT_STRING
+                },
+                wID: (MENU_JOB_FIRST + position) as u32,
+                dwItemData: MENU_JOB_FIRST + position,
+                dwTypeData: PWSTR(text.as_mut_ptr()),
+                ..Default::default()
+            };
+            if InsertMenuItemW(menu, position as u32, true, &item).is_err() {
+                let _ = DestroyMenu(menu);
+                return None;
+            }
+        }
+        if dark {
+            let info = MENUINFO {
+                cbSize: size_of::<MENUINFO>() as u32,
+                fMask: MIM_BACKGROUND,
+                hbrBack: crate::theme::brushes().background,
+                ..Default::default()
+            };
+            let _ = SetMenuInfo(menu, &info);
+        }
+        Some(menu)
+    }
+}
+
+fn build_menu(paused: bool, vault: VaultMenu, jobs: &[String], dark: bool) -> Option<HMENU> {
     // (greyed, id, index into LABELS); index 0 is the separator.
     let (unlock, unlock_greyed, lock_greyed) = match vault {
         VaultMenu::Missing => (3, false, true),
@@ -719,6 +818,8 @@ fn build_menu(paused: bool, vault: VaultMenu, dark: bool) -> Option<HMENU> {
     };
     let items = [
         (false, MENU_OPEN_SETTINGS, 1),
+        // Disabled, not hidden, when there is no job to run.
+        (jobs.is_empty(), MENU_RUN_JOB, LABEL_RUN_JOB),
         (false, MENU_PAUSE_ALL, 2),
         (unlock_greyed, MENU_UNLOCK_VAULT, unlock),
         (lock_greyed, MENU_LOCK_VAULT, 5),
@@ -746,7 +847,7 @@ fn build_menu(paused: bool, vault: VaultMenu, dark: bool) -> Option<HMENU> {
             if id == MENU_PAUSE_ALL && paused {
                 state |= MFS_CHECKED;
             }
-            let item = MENUITEMINFOW {
+            let mut item = MENUITEMINFOW {
                 cbSize: size_of::<MENUITEMINFOW>() as u32,
                 fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_STRING,
                 fType: kind,
@@ -756,7 +857,18 @@ fn build_menu(paused: bool, vault: VaultMenu, dark: bool) -> Option<HMENU> {
                 dwTypeData: PWSTR(text.as_mut_ptr()),
                 ..Default::default()
             };
-            InsertMenuItemW(menu, position as u32, true, &item).ok()?;
+            if id == MENU_RUN_JOB && !jobs.is_empty() {
+                item.fMask |= MIIM_SUBMENU;
+                item.hSubMenu = build_jobs_menu(jobs, dark)?;
+            }
+            if InsertMenuItemW(menu, position as u32, true, &item).is_err() {
+                // Not attached, so the parent menu wouldn't destroy it.
+                if !item.hSubMenu.is_invalid() {
+                    let _ = DestroyMenu(item.hSubMenu);
+                }
+                let _ = DestroyMenu(menu);
+                return None;
+            }
         }
         if dark {
             let info = MENUINFO {
@@ -804,6 +916,13 @@ fn menu_px(hwnd: HWND, dip: i32) -> i32 {
 }
 
 fn menu_label(data: usize) -> Vec<u16> {
+    if data >= MENU_JOB_FIRST {
+        return MENU_JOBS.with_borrow(|jobs| {
+            jobs.get(data - MENU_JOB_FIRST)
+                .map(|label| label.encode_utf16().collect())
+                .unwrap_or_default()
+        });
+    }
     LABELS
         .get(data)
         .copied()
@@ -899,6 +1018,24 @@ fn draw_menu_item(hwnd: HWND, item: &DRAWITEMSTRUCT) {
             &mut at,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
+        if item.itemData == LABEL_RUN_JOB {
+            // Windows draws a submenu's arrow itself, afterwards and in its
+            // own dark colour. Draw one that shows, and fence the item off.
+            let mut arrow: Vec<u16> = "›".encode_utf16().collect();
+            let mut at = RECT {
+                left: rect.right - menu_px(hwnd, 24),
+                ..rect
+            };
+            DrawTextW(
+                item.hDC,
+                &mut arrow,
+                &mut at,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            SelectObject(item.hDC, old);
+            ExcludeClipRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom);
+            return;
+        }
         SelectObject(item.hDC, old);
     }
 }
@@ -928,11 +1065,12 @@ mod tests {
     #[test]
     fn a_dark_menu_keeps_its_labels() {
         for dark in [false, true] {
-            let menu = build_menu(true, VaultMenu::Locked, dark).expect("menu");
+            let menu = build_menu(true, VaultMenu::Locked, &[], dark).expect("menu");
             assert_eq!(
                 labels(menu),
                 [
                     "Open Settings",
+                    "Run Job",
                     "Pause All",
                     "Unlock Vault…",
                     "Lock Vault",
@@ -944,5 +1082,66 @@ mod tests {
             // SAFETY: our own menu, no longer used.
             let _ = unsafe { DestroyMenu(menu) };
         }
+    }
+
+    #[test]
+    fn run_job_lists_the_jobs_in_order_or_is_greyed() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemID, GetMenuState, GetSubMenu, MF_GRAYED,
+        };
+        let jobs = [job_label("Mount work"), job_label("Backup & sync")];
+        for dark in [false, true] {
+            let menu = build_menu(false, VaultMenu::Unlocked, &jobs, dark).expect("menu");
+            // SAFETY: reading our own menus.
+            unsafe {
+                assert_eq!(GetMenuState(menu, 1, MF_BYPOSITION) & MF_GRAYED.0, 0);
+                let sub = GetSubMenu(menu, 1);
+                assert!(!sub.is_invalid(), "Run Job opens a submenu");
+                assert_eq!(
+                    labels(sub),
+                    ["Mount work", "Backup && sync"],
+                    "dark: {dark}"
+                );
+                assert_eq!(GetMenuItemID(sub, 0) as usize, MENU_JOB_FIRST);
+                assert_eq!(GetMenuItemID(sub, 1) as usize, MENU_JOB_FIRST + 1);
+                let _ = DestroyMenu(menu);
+            }
+            let empty = build_menu(false, VaultMenu::Unlocked, &[], dark).expect("menu");
+            // SAFETY: reading our own menu.
+            unsafe {
+                assert_ne!(GetMenuState(empty, 1, MF_BYPOSITION) & MF_GRAYED.0, 0);
+                assert!(GetSubMenu(empty, 1).is_invalid());
+                let _ = DestroyMenu(empty);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_job_name_is_cut_in_the_middle() {
+        assert_eq!(job_label("Backup"), "Backup");
+        let long = format!("Sync {} to the NAS", "photos ".repeat(12));
+        let label = job_label(&long);
+        assert_eq!(label.chars().count(), JOB_LABEL_MAX);
+        assert!(
+            label.starts_with("Sync photos") && label.ends_with("to the NAS"),
+            "{label}"
+        );
+        assert!(label.contains('…'));
+        // Not cut inside a character.
+        assert_eq!(job_label(&"é".repeat(60)).chars().count(), JOB_LABEL_MAX);
+    }
+
+    #[test]
+    fn a_chosen_item_is_its_jobs_id() {
+        let jobs = [
+            ("j-1".to_string(), "Mount work".to_string()),
+            ("j-2".to_string(), "Backup".to_string()),
+        ];
+        assert_eq!(
+            chosen_job(&jobs, MENU_JOB_FIRST + 1).as_deref(),
+            Some("j-2")
+        );
+        assert_eq!(chosen_job(&jobs, MENU_JOB_FIRST + 2), None);
+        assert_eq!(chosen_job(&jobs, MENU_EXIT), None);
     }
 }

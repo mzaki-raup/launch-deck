@@ -16,7 +16,7 @@ use launchdeck_core::jobs::{Jobs, Runtime, ScriptJob, Trigger, Window, Work};
 use launchdeck_core::paths::TokenValues;
 use launchdeck_core::runner::{self, Pool};
 use launchdeck_core::runs::{
-    DependencyState, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest,
+    DependencyState, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest, TriggerKind,
 };
 use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, SystemClock};
 use launchdeck_platform_win::child::{self, Cancel, ChildEnd, ChildError, ChildSpec, WindowMode};
@@ -118,6 +118,14 @@ impl Scheduling {
     /// The PC woke, or the clock or time zone changed.
     pub fn clock_moved(&self, why: ClockMove) {
         self.send(Message::ClockMoved(why));
+    }
+
+    /// A manual run, from the tray: one attempt, never retried.
+    pub fn run_now(&self, job_id: String) {
+        self.send(Message::Trigger {
+            job_id,
+            kind: TriggerKind::Manual,
+        });
     }
 
     fn send(&self, message: Message) {
@@ -493,7 +501,6 @@ fn why_no_retry(request: &RunRequest, outcome: &RunOutcome) -> &'static str {
 mod tests {
     use super::*;
     use launchdeck_core::jobs;
-    use launchdeck_core::runs::TriggerKind;
 
     fn runner(extra: &str) -> Runner {
         let text = format!("[[job]]\nid = \"j\"\nname = \"j\"\nkind = \"macro.script\"\n{extra}\n");

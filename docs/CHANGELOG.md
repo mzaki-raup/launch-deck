@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **Run Job** in the tray menu (FEAT-0036): lists the enabled jobs and runs the one chosen once, without retries
 - The runner pool and the retry policy (FEAT-0024): fired triggers now run, on two to four runner threads. A failed run is retried 3 times (5 for real time, never for a manual run), a delay apart; the next trigger drops pending retries. A job waits for a dependency that is running and is `blocked`, naming it, when the dependency failed or hasn't run. `after` triggers fire when a job ends. A job never runs twice at once. Exit stops running scripts at once. Only inline `cmd` commands run so far
 - `config.toml` gains `[retry]` with `scheduled_delay` and `realtime_delay`; the retry counts are fixed (ROADMAP question 36)
 - The scheduler (FEAT-0023): `every`, `daily`, `weekly`, `monthly` and cron schedules on the local clock, right across daylight saving and month ends; one thread that sleeps until the next due time; one catch-up run for times missed during a sleep, or none with `catch_up = "skip"`; conditions (`on_ac_power`, `path_exists`, `host_reachable`, `idle_for`) that skip a run with the reason; re-planning after a resume or a clock change. A fired trigger is logged until the runner exists. `every` takes one minute up to 23 hours; a day or more is refused (ROADMAP question 33, open)

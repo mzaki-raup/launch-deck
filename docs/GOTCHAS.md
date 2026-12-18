@@ -77,6 +77,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
 
 ## Tray, Startup and Supervisor
+- **Windows draws a submenu's arrow itself, after `WM_DRAWITEM`,** in its own menu-text colour, which doesn't show on a dark owner-drawn menu. Draw your own and call `ExcludeClipRect` on the item's rectangle before returning, so Windows' arrow is clipped away. A submenu the parent never got attached to must be destroyed by hand (FEAT-0036).
 - **A click in the notification centre never reaches a tray app.** Only a click on the toast while it's up sends `NIN_BALLOONUSERCLICK` (with `NOTIFYICON_VERSION_4`). Never put news only in a notification (FEAT-0011, ADR-028).
 - **A suppressed balloon still reports `NIN_BALLOONSHOW`.** Under Do not disturb, `NIN_BALLOONTIMEOUT` follows within 0.1 s; treat a timeout within 0.5 s as "not seen" (FEAT-0011).
 - **A tray GUID is tied to the exe's path, which a portable app does not keep.** Windows refuses the GUID from a moved exe. Record the icon's window instead and delete that window's icons on the next start, checking `IsWindow` first.

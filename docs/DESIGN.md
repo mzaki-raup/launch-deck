@@ -218,6 +218,7 @@ All of it lives in `launchdeck-platform-win` (§17).
 ### 5.5 Tray, notifications and session events
 
 - Tray icon with state: idle, running, error since last look, vault locked, safe mode.
+- **Run Job ▸** in the tray menu lists the enabled jobs by name, in `jobs.toml` order, and starts a manual run of the one chosen: one attempt, never retried, gated by its dependencies like any run ([docs/specs/runner.md](specs/runner.md)). With no enabled job the item is disabled, not hidden. A name over 48 characters is cut in the middle (FEAT-0036).
 - **Notifications** use the tray icon's balloon (`NIF_INFO`), which Windows 10/11 shows as a toast without registering an AppUserModelID — registering one would be a registry write outside the data folder. Clicking it opens the relevant page of Settings. **✔ Spike 6 (ADR-028), Windows 11:**
   - The toast shows with the app icon for about 6.5 s and stays in the notification centre.
   - A click on the toast reaches the agent (`NIN_BALLOONUSERCLICK`, which needs `NOTIFYICON_VERSION_4`). A click on the entry in the notification centre **never does**, so the tray state and the History page always carry the same news.
