@@ -177,6 +177,34 @@ pub struct ScriptJob {
     pub run_as_admin: bool,
 }
 
+impl Job {
+    /// The job with every path as this run uses it: tokens filled in, and a
+    /// relative path made relative to the data folder (DESIGN §10.4). A
+    /// share's UNC path is not a path of ours and stays as written.
+    pub fn expanded(&self, values: &paths::TokenValues, data_root: &str) -> Self {
+        let expand = |path: &mut Option<String>| {
+            if let Some(p) = path {
+                *p = paths::expand(p, values, data_root);
+            }
+        };
+        let mut job = self.clone();
+        expand(&mut job.conditions.path_exists);
+        match &mut job.work {
+            Work::VeraCrypt(v) => {
+                expand(&mut v.volume);
+                expand(&mut v.veracrypt_path);
+            }
+            Work::Script(s) => {
+                expand(&mut s.script);
+                expand(&mut s.working_dir);
+                expand(&mut s.interpreter);
+            }
+            Work::Share(_) => {}
+        }
+        job
+    }
+}
+
 const DEFAULT_SCRIPT_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl Jobs {
@@ -1202,5 +1230,39 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
             assert_eq!(line, text.lines().count(), "{bad}");
             assert!(m.contains("not a path"), "{bad}: {m}");
         }
+    }
+
+    #[test]
+    fn a_run_gets_every_path_expanded() {
+        let values = paths::TokenValues {
+            ld_drive: "E:".into(),
+            ld_data: r"E:\LD\LaunchDeckData".into(),
+            ld_exe_dir: r"E:\LD".into(),
+            userprofile: r"C:\Users\test".into(),
+            desktop: r"D:\Desk".into(),
+        };
+        let text = format!(
+            "{THREE}\n[[job]]\nid = \"j-paths\"\nname = \"Paths\"\nkind = \"macro.script\"\nruntime = \"batch\"\nscript = 'macros\\go.bat'\nworking_dir = '{{DESKTOP}}\\out'\ninterpreter = '{{LD_EXE_DIR}}\\cmd.exe'\nconditions = {{ path_exists = '{{USERPROFILE}}\\ok' }}\n"
+        );
+        let jobs = parse(&text, "jobs.toml").expect("parses");
+        let data = r"E:\LD\LaunchDeckData";
+        let job = jobs.jobs.last().expect("the job").expanded(&values, data);
+        assert_eq!(
+            job.conditions.path_exists.as_deref(),
+            Some(r"C:\Users\test\ok")
+        );
+        let Work::Script(s) = &job.work else {
+            panic!("a script");
+        };
+        assert_eq!(
+            s.script.as_deref(),
+            Some(r"E:\LD\LaunchDeckData\macros\go.bat")
+        );
+        assert_eq!(s.working_dir.as_deref(), Some(r"D:\Desk\out"));
+        assert_eq!(s.interpreter.as_deref(), Some(r"E:\LD\cmd.exe"));
+        let Work::VeraCrypt(v) = &jobs.jobs[0].expanded(&values, data).work else {
+            panic!("a mount");
+        };
+        assert_eq!(v.volume.as_deref(), Some(r"E:\vaults\test.hc"));
     }
 }

@@ -7,5 +7,7 @@ pub mod data_dir;
 pub mod duration;
 pub mod jobs;
 pub mod paths;
+pub mod runner;
+pub mod runs;
 pub mod schedule;
 pub mod scheduler;

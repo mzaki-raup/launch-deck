@@ -39,6 +39,8 @@ pub struct Config {
     pub vault: VaultSettings,
     #[serde(default)]
     pub ui: UiSettings,
+    #[serde(default)]
+    pub retry: RetrySettings,
 }
 
 impl Default for Config {
@@ -48,8 +50,43 @@ impl Default for Config {
             log: LogSettings::default(),
             vault: VaultSettings::default(),
             ui: UiSettings::default(),
+            retry: RetrySettings::default(),
         }
     }
+}
+
+/// `[retry]` (DESIGN §4.4, §10.3): the delay between attempts, which a job
+/// can override. The number of retries is fixed by the trigger (question 36).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetrySettings {
+    #[serde(
+        default = "default_scheduled_delay",
+        deserialize_with = "duration_field"
+    )]
+    pub scheduled_delay: std::time::Duration,
+    #[serde(
+        default = "default_realtime_delay",
+        deserialize_with = "duration_field"
+    )]
+    pub realtime_delay: std::time::Duration,
+}
+
+impl Default for RetrySettings {
+    fn default() -> Self {
+        Self {
+            scheduled_delay: default_scheduled_delay(),
+            realtime_delay: default_realtime_delay(),
+        }
+    }
+}
+
+fn default_scheduled_delay() -> std::time::Duration {
+    std::time::Duration::from_secs(60)
+}
+
+fn default_realtime_delay() -> std::time::Duration {
+    std::time::Duration::from_secs(15)
 }
 
 /// `[ui]` (DESIGN §5.5, §10.3; Q25).
@@ -297,5 +334,28 @@ mod tests {
         )
         .expect_err("invalid escape");
         assert!(err.to_string().contains("line 3"), "{err}");
+    }
+
+    #[test]
+    fn retry_delays_and_no_counts() {
+        let d = parse("", "config.toml").expect("empty").retry;
+        assert_eq!(
+            (d.scheduled_delay.as_secs(), d.realtime_delay.as_secs()),
+            (60, 15)
+        );
+        let r = parse(
+            "[retry]\nscheduled_delay = \"2m\"\nrealtime_delay = \"5s\"\n",
+            "config.toml",
+        )
+        .expect("parses")
+        .retry;
+        assert_eq!(
+            (r.scheduled_delay.as_secs(), r.realtime_delay.as_secs()),
+            (120, 5)
+        );
+        // The counts are fixed (question 36).
+        let err = parse("[retry]\nscheduled_attempts = 5\n", "config.toml")
+            .expect_err("the count isn't a setting");
+        assert!(err.to_string().contains("scheduled_attempts"), "{err}");
     }
 }

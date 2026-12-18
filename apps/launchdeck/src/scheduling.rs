@@ -1,40 +1,44 @@
-//! The scheduler in the agent (docs/specs/scheduler.md §6, §9): starts the
-//! `scheduler` thread, logs what it does, and hands each fired trigger to a
-//! runner thread that checks the job's conditions.
-//!
-//! Until the runner pool exists (FEAT-0024) that thread only says what would
-//! run; a condition that doesn't hold is logged as `skipped`.
+//! The job engine in the agent (docs/specs/scheduler.md §6, §9;
+//! docs/specs/runner.md): starts the `scheduler` thread and the runner pool,
+//! passes runs from one to the other and outcomes back, and logs what
+//! happens.
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 
-use crossbeam_channel::{Receiver, TrySendError};
+use crossbeam_channel::TrySendError;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use launchdeck_core::conditions::{self, Probe};
-use launchdeck_core::jobs::{Jobs, Trigger};
-use launchdeck_core::paths::{self, TokenValues};
-use launchdeck_core::scheduler::{
-    ClockMove, Event, ExitOnPanic, Fired, Message, Scheduler, SystemClock,
+use launchdeck_core::config::RetrySettings;
+use launchdeck_core::duration;
+use launchdeck_core::jobs::{Jobs, Runtime, ScriptJob, Trigger, Window, Work};
+use launchdeck_core::paths::TokenValues;
+use launchdeck_core::runner::{self, Pool};
+use launchdeck_core::runs::{
+    DependencyState, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest,
 };
+use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, SystemClock};
+use launchdeck_platform_win::child::{self, Cancel, ChildEnd, ChildError, ChildSpec, WindowMode};
 use launchdeck_platform_win::system;
 
-/// Fired triggers waiting for the runner thread. Full means the runner is
-/// far behind; a trigger that doesn't fit is dropped and logged as an error,
-/// never waited for, so the scheduler thread can't block.
-const QUEUE: usize = 64;
-
-/// The scheduler and its runner thread. Dropping it stops both.
+/// The scheduler and the runner pool. Dropping it cancels what is running
+/// and stops both.
 pub struct Scheduling {
+    // Dropped in this order: the scheduler first, which closes the queue the
+    // runners wait on.
     scheduler: Option<Scheduler>,
-    runner: Option<JoinHandle<()>>,
-    stopping: Arc<AtomicBool>,
+    pool: Option<Pool>,
+    cancel: Arc<Cancel>,
 }
 
 impl Scheduling {
-    pub fn start(jobs: Jobs, tokens: TokenValues, data_root: &Path) -> std::io::Result<Self> {
+    pub fn start(
+        jobs: Jobs,
+        tokens: TokenValues,
+        data_root: &Path,
+        retry: RetrySettings,
+    ) -> std::io::Result<Self> {
         match TimeZone::try_system() {
             Ok(tz) => tracing::info!(
                 target: "scheduler",
@@ -61,34 +65,49 @@ impl Scheduling {
                 }
             }
         }
-        let (fired, queue) = crossbeam_channel::bounded::<Fired>(QUEUE);
-        let scheduler = Scheduler::start(&jobs, Arc::new(SystemClock), move |event| {
+        // A job has one run at a time, so the queue can't hold more than
+        // there are jobs, and a send into it never waits.
+        let (start, queue) = crossbeam_channel::bounded::<RunRequest>(jobs.jobs.len().max(1));
+        let delays = RetryDelays {
+            scheduled: retry.scheduled_delay,
+            realtime: retry.realtime_delay,
+        };
+        let scheduler = Scheduler::start(&jobs, Arc::new(SystemClock), delays, move |event| {
             log(&event);
-            if let Event::Fired(f) = event {
-                match fired.try_send(f) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(f)) => tracing::error!(
+            if let Event::Run(RunEvent::Start(request)) = event {
+                match start.try_send(request) {
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+                    Err(TrySendError::Full(request)) => tracing::error!(
                         target: "scheduler",
-                        "job '{}': dropped, {QUEUE} runs are already waiting",
-                        f.job_id
+                        "job '{}': its run couldn't be queued; this is a bug in Launch Deck",
+                        request.job_id
                     ),
-                    Err(TrySendError::Disconnected(_)) => {}
                 }
             }
         })?;
-        let data_root = data_root.display().to_string();
-        let stopping = Arc::new(AtomicBool::new(false));
-        let stop = Arc::clone(&stopping);
-        let runner = std::thread::Builder::new()
-            .name("runner-0".into())
-            .spawn(move || {
-                let _exit_if_panicking = ExitOnPanic;
-                run_queue(&queue, &stop, &jobs, &tokens, &data_root);
-            })?;
+        let cancel = Cancel::new()?;
+        let runner = Runner {
+            jobs,
+            tokens,
+            data_root: data_root.display().to_string(),
+            cancel: Arc::clone(&cancel),
+        };
+        let outcomes = scheduler.sender();
+        let pool = Pool::start(
+            runner::pool_size(),
+            queue,
+            move |request| runner.run(request),
+            move |request, outcome| {
+                outcomes.send(Message::RunEnded {
+                    run: request.run,
+                    outcome,
+                });
+            },
+        )?;
         Ok(Self {
             scheduler: Some(scheduler),
-            runner: Some(runner),
-            stopping,
+            pool: Some(pool),
+            cancel,
         })
     }
 
@@ -110,14 +129,12 @@ impl Scheduling {
 
 impl Drop for Scheduling {
     fn drop(&mut self) {
-        // The runner leaves what is still queued: a check on a dead share
-        // can take most of a minute, and Exit shouldn't wait for 64 of them.
-        self.stopping.store(true, Ordering::SeqCst);
-        // Stopping the scheduler closes the queue, which ends the runner.
+        // Exit: stop every child tree, so no runner is held by a script, and
+        // start nothing more. A run that was in hand is logged as cancelled
+        // by its runner; nothing reads its outcome any more.
+        self.cancel.cancel();
         drop(self.scheduler.take());
-        if let Some(runner) = self.runner.take() {
-            let _ = runner.join();
-        }
+        drop(self.pool.take());
     }
 }
 
@@ -163,36 +180,132 @@ impl Probe for Windows {
     }
 }
 
-fn run_queue(
-    queue: &Receiver<Fired>,
-    stopping: &AtomicBool,
-    jobs: &Jobs,
-    tokens: &TokenValues,
-    data_root: &str,
-) {
-    for fired in queue {
-        if stopping.load(Ordering::SeqCst) {
-            return;
-        }
-        let Some(job) = jobs.jobs.iter().find(|j| j.id == fired.job_id) else {
-            continue;
+/// What a runner thread does with one attempt.
+struct Runner {
+    jobs: Jobs,
+    tokens: TokenValues,
+    data_root: String,
+    cancel: Arc<Cancel>,
+}
+
+impl Runner {
+    fn run(&self, request: &RunRequest) -> RunOutcome {
+        let Some(job) = self.jobs.jobs.iter().find(|j| j.id == request.job_id) else {
+            return not_retried("the job is no longer in jobs.toml".into());
         };
-        let unmet = conditions::first_unmet(
-            &job.conditions,
-            |path| paths::expand(path, tokens, data_root),
-            &Windows,
+        if self.cancel.is_cancelled() {
+            // Exit: what was still queued isn't started.
+            return RunOutcome::Cancelled;
+        }
+        let job = job.expanded(&self.tokens, &self.data_root);
+        // Checked here, on a runner: a reachability check can take seconds.
+        if let Some(reason) = conditions::first_unmet(&job.conditions, str::to_string, &Windows) {
+            return RunOutcome::Skipped { reason };
+        }
+        tracing::info!(
+            target: "scheduler",
+            "job '{}' ({}): started ({}, attempt {})",
+            job.id, job.name, request.trigger.name(), request.attempt
         );
-        match unmet {
-            Some(reason) => tracing::info!(
-                target: "scheduler",
-                "job '{}' ({}): skipped: {reason}",
-                job.id, job.name
-            ),
-            None => tracing::info!(
-                target: "scheduler",
-                "job '{}' ({}): its conditions hold; it would run now (the runner arrives with FEAT-0024)",
-                job.id, job.name
-            ),
+        match &job.work {
+            Work::Script(script) => self.run_script(&job.id, script),
+            Work::VeraCrypt(_) => {
+                not_retried("this version can't run VeraCrypt mount jobs yet (FEAT-0026)".into())
+            }
+            Work::Share(_) => {
+                not_retried("this version can't run network share jobs yet (FEAT-0027)".into())
+            }
+        }
+    }
+
+    /// Runs an inline `cmd` command. The other runtimes, vault values in the
+    /// environment and "run as admin" come with FEAT-0028.
+    fn run_script(&self, job_id: &str, script: &ScriptJob) -> RunOutcome {
+        let (Runtime::Cmd, Some(command)) = (script.runtime, &script.command) else {
+            return not_retried(
+                "this version runs only the cmd runtime; the others come with FEAT-0028".into(),
+            );
+        };
+        if !script.secret_env.is_empty() || script.run_as_admin {
+            return not_retried(
+                "this version can't give a script vault values or run it as admin yet (FEAT-0028)"
+                    .into(),
+            );
+        }
+        let Some(comspec) = std::env::var_os("ComSpec") else {
+            return not_retried("%ComSpec% isn't set, so cmd.exe can't be found".into());
+        };
+        let mut spec = ChildSpec::new(comspec);
+        // `/s` with the whole command in quotes: cmd strips exactly that
+        // pair and leaves the command's own quotes alone. `/d`: no AutoRun.
+        spec.raw_args = Some(format!("/d /s /c \"{command}\"").into());
+        spec.working_dir = script.working_dir.as_ref().map(Into::into);
+        spec.env = script
+            .env
+            .iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        spec.window = match script.window {
+            Window::Hidden => WindowMode::Hidden,
+            Window::Visible => WindowMode::Visible,
+            Window::Minimized => WindowMode::Minimized,
+        };
+        spec.timeout = script.timeout;
+        spec.cancel = Some(Arc::clone(&self.cancel));
+        match child::run(&spec) {
+            Ok(out) => match out.end {
+                ChildEnd::Exited(code) => exit_outcome(script, code),
+                ChildEnd::TimedOut => RunOutcome::Failure {
+                    // Question 37: a hang is often a network or a lock.
+                    retryable: true,
+                    error: format!(
+                        "it was stopped after its timeout of {}",
+                        script.timeout.map(duration::show).unwrap_or_default()
+                    ),
+                },
+                ChildEnd::Cancelled => {
+                    // Exit: the scheduler has stopped and won't log it.
+                    tracing::warn!(
+                        target: "scheduler",
+                        "job '{job_id}': its script was stopped and the run cancelled: Launch Deck is exiting"
+                    );
+                    RunOutcome::Cancelled
+                }
+            },
+            // The helper's errors name the program only (DESIGN §9.1).
+            Err(e @ ChildError::Start { .. }) => not_retried(e.to_string()),
+            Err(e) => RunOutcome::Failure {
+                retryable: true,
+                error: e.to_string(),
+            },
+        }
+    }
+}
+
+fn not_retried(error: String) -> RunOutcome {
+    RunOutcome::Failure {
+        retryable: false,
+        error,
+    }
+}
+
+/// Success for a code the job lists as one; otherwise a failure, retried
+/// unless the job lists the code as final (DESIGN §4.4).
+fn exit_outcome(script: &ScriptJob, code: u32) -> RunOutcome {
+    // Windows exit codes are unsigned; a job may list either reading.
+    let listed = |codes: &[i64]| {
+        codes
+            .iter()
+            .any(|c| *c == i64::from(code) || *c == i64::from(code as i32))
+    };
+    if listed(&script.success_codes) {
+        RunOutcome::Success {
+            summary: format!("exit code {code}"),
+        }
+    } else {
+        RunOutcome::Failure {
+            retryable: !listed(&script.final_codes),
+            error: format!("exit code {code}"),
         }
     }
 }
@@ -246,5 +359,244 @@ fn log(event: &Event) {
                 ClockMove::Changed => "the clock or the time zone changed",
             }
         ),
+        Event::Run(run) => log_run(run),
+    }
+}
+
+/// One line per decision. A failure that ends a run is an error line, which
+/// the `error` log gets too; a retry to come is a warning.
+fn log_run(event: &RunEvent) {
+    match event {
+        // The runner logs the start, once the conditions hold.
+        RunEvent::Start(_) => {}
+        RunEvent::Waiting { job_id, on } => tracing::info!(
+            target: "scheduler",
+            "job '{job_id}': waiting for job '{on}', which it depends on"
+        ),
+        RunEvent::Blocked {
+            job_id,
+            trigger,
+            dependency,
+            state,
+        } => tracing::error!(
+            target: "scheduler",
+            "job '{job_id}': blocked ({}): job '{dependency}', which it depends on, {}",
+            trigger.name(),
+            match state {
+                DependencyState::Disabled => "is disabled".to_string(),
+                DependencyState::NeverRan => "hasn't run since Launch Deck started".to_string(),
+                DependencyState::Last(ended) => format!("ended its latest run as {}", ended.name()),
+            }
+        ),
+        RunEvent::NotStarted {
+            job_id,
+            trigger,
+            why,
+        } => tracing::warn!(
+            target: "scheduler",
+            "job '{job_id}': not started ({}): {}",
+            trigger.name(),
+            match why {
+                NotStarted::StillRunning => "its earlier run is still going",
+                NotStarted::Paused => "everything is paused",
+                NotStarted::Disabled => "the job is disabled",
+                NotStarted::UnknownJob => "there is no such job",
+            }
+        ),
+        RunEvent::PendingDropped {
+            job_id,
+            trigger,
+            retries,
+            paused,
+        } => {
+            let why = if *paused {
+                "everything was paused"
+            } else {
+                "a newer trigger arrived"
+            };
+            match retries {
+                0 => tracing::warn!(
+                    target: "scheduler",
+                    "job '{job_id}': its {} run was still waiting for a dependency when {why}; dropped",
+                    trigger.name()
+                ),
+                n => tracing::warn!(
+                    target: "scheduler",
+                    "job '{job_id}': {n} pending {} of its {} run dropped: {why}",
+                    if *n == 1 { "retry" } else { "retries" },
+                    trigger.name()
+                ),
+            }
+        }
+        RunEvent::Ended {
+            request,
+            outcome,
+            retry_at,
+        } => log_ended(request, outcome, *retry_at),
+    }
+}
+
+fn log_ended(request: &RunRequest, outcome: &RunOutcome, retry_at: Option<Timestamp>) {
+    let (id, attempt) = (&request.job_id, request.attempt);
+    match outcome {
+        RunOutcome::Success { summary } => tracing::info!(
+            target: "scheduler",
+            "job '{id}': success (attempt {attempt}): {summary}"
+        ),
+        RunOutcome::Warning { summary } => tracing::warn!(
+            target: "scheduler",
+            "job '{id}': finished with warnings (attempt {attempt}): {summary}"
+        ),
+        RunOutcome::Skipped { reason } => tracing::info!(
+            target: "scheduler",
+            "job '{id}': skipped: {reason}"
+        ),
+        RunOutcome::Cancelled => tracing::warn!(
+            target: "scheduler",
+            "job '{id}': cancelled (attempt {attempt})"
+        ),
+        RunOutcome::Stopped { reason } => tracing::error!(
+            target: "scheduler",
+            "job '{id}': stopped by a guard: {reason}"
+        ),
+        RunOutcome::Failure { error, .. } => match retry_at {
+            Some(at) => tracing::warn!(
+                target: "scheduler",
+                "job '{id}': attempt {attempt} failed: {error}; retry {} of {} at {}",
+                attempt,
+                request.trigger.retries(),
+                local(at)
+            ),
+            None => tracing::error!(
+                target: "scheduler",
+                "job '{id}': failed for good after {attempt} {} ({}): {error}",
+                if attempt == 1 { "attempt" } else { "attempts" },
+                why_no_retry(request, outcome)
+            ),
+        },
+    }
+}
+
+/// Why no retry follows.
+fn why_no_retry(request: &RunRequest, outcome: &RunOutcome) -> &'static str {
+    match outcome {
+        RunOutcome::Failure {
+            retryable: false, ..
+        } => "this kind of failure isn't retried",
+        _ if request.trigger.retries() == 0 => "a run started by hand isn't retried",
+        _ if request.attempt <= request.trigger.retries() => "everything is paused",
+        _ => "no retries left",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use launchdeck_core::jobs;
+    use launchdeck_core::runs::TriggerKind;
+
+    fn runner(extra: &str) -> Runner {
+        let text = format!("[[job]]\nid = \"j\"\nname = \"j\"\nkind = \"macro.script\"\n{extra}\n");
+        let dir = std::env::temp_dir().display().to_string();
+        Runner {
+            jobs: jobs::parse(&text, "jobs.toml").expect("parses"),
+            tokens: TokenValues {
+                ld_drive: String::new(),
+                ld_data: dir.clone(),
+                ld_exe_dir: dir.clone(),
+                userprofile: dir.clone(),
+                desktop: dir.clone(),
+            },
+            data_root: dir,
+            cancel: Cancel::new().expect("an event"),
+        }
+    }
+
+    fn run(runner: &Runner) -> RunOutcome {
+        runner.run(&RunRequest {
+            run: 1,
+            job_id: "j".into(),
+            trigger: TriggerKind::Schedule,
+            attempt: 1,
+        })
+    }
+
+    fn cmd(command: &str, extra: &str) -> RunOutcome {
+        run(&runner(&format!(
+            "runtime = \"cmd\"\ncommand = '{command}'\n{extra}"
+        )))
+    }
+
+    #[test]
+    fn exit_codes_decide_success_failure_and_retry() {
+        assert!(matches!(cmd("exit 0", ""), RunOutcome::Success { .. }));
+        assert!(matches!(
+            cmd("exit 3", ""),
+            RunOutcome::Failure {
+                retryable: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            cmd("exit 3", "success_codes = [0, 3]"),
+            RunOutcome::Success { .. }
+        ));
+        assert!(matches!(
+            cmd("exit 7", "final_codes = [7]"),
+            RunOutcome::Failure {
+                retryable: false,
+                ..
+            }
+        ));
+        // An exit code written either way (docs/specs/runner.md §5.3).
+        for listed in ["-1", "4294967295"] {
+            assert!(
+                matches!(
+                    cmd("exit -1", &format!("success_codes = [{listed}]")),
+                    RunOutcome::Success { .. }
+                ),
+                "{listed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_keeps_its_own_quotes() {
+        // cmd without `/s` would strip the first and the last quote.
+        assert!(matches!(
+            cmd(
+                r#""%ComSpec%" /c if "a b"=="a b" (exit 0) else (exit 5)"#,
+                ""
+            ),
+            RunOutcome::Success { .. }
+        ));
+    }
+
+    #[test]
+    fn a_timeout_is_retried_and_what_isnt_built_is_not() {
+        assert!(matches!(
+            cmd("ping -n 30 127.0.0.1", "timeout = \"1s\""),
+            RunOutcome::Failure {
+                retryable: true,
+                ..
+            }
+        ));
+        let python = run(&runner("runtime = \"python\"\nscript = 'x.py'"));
+        assert!(
+            matches!(&python, RunOutcome::Failure { retryable: false, error } if error.contains("FEAT-0028")),
+            "{python:?}"
+        );
+    }
+
+    #[test]
+    fn a_false_condition_skips_and_a_cancel_starts_nothing() {
+        let skipped = cmd(
+            "exit 3",
+            "conditions = { path_exists = '{LD_DATA}\\launchdeck-test-no-such-folder' }",
+        );
+        assert!(matches!(skipped, RunOutcome::Skipped { .. }), "{skipped:?}");
+        let runner = runner("runtime = \"cmd\"\ncommand = 'exit 3'");
+        runner.cancel.cancel();
+        assert_eq!(run(&runner), RunOutcome::Cancelled);
     }
 }

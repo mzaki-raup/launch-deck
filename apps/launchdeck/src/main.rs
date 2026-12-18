@@ -130,7 +130,12 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         started.jobs.use_the_vault(),
     );
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
-    let scheduling = match scheduling::Scheduling::start(started.jobs, tokens, started.dd.root()) {
+    let scheduling = match scheduling::Scheduling::start(
+        started.jobs,
+        tokens,
+        started.dd.root(),
+        started.config.retry,
+    ) {
         Ok(s) => s,
         Err(e) => {
             report(&format!("Launch Deck couldn't start its scheduler: {e}"));

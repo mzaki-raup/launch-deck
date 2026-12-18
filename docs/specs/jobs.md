@@ -49,7 +49,7 @@ Any other top-level key is an error.
 | `conditions` | inline table | none | All that are given must hold (DESIGN §4.3): `on_ac_power` (bool), `path_exists` (path), `host_reachable` (host name or address), `idle_for` (duration). `network_name` is refused until FEAT-0035 builds it (ROADMAP question 31) |
 | `depends_on` | array of ids | `[]` | Each must be another job's `id`. A cycle through `depends_on` and `after` triggers is an error naming the jobs in it |
 | `catch_up` | string | `"once"` | `once` or `skip` (DESIGN §4.2) |
-| `retry` | inline table | config's `[retry]` delays | `{ delay = <duration> }`. Only the delay is per job; the number of retries is fixed by the trigger (DESIGN §4.4) |
+| `retry` | inline table | config's `[retry]` delays | `{ delay = <duration> }`. Only the delay is per job; the number of retries is fixed by the trigger (DESIGN §4.4, [runner.md §5](runner.md#5-failures-and-retries)) |
 | `notify` | inline table | none | `{ on_failure = true }`: a notice when this job fails for good |
 
 ### 4.3 Triggers

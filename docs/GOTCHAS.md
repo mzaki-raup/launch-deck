@@ -100,6 +100,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A page that builds its rows once must rebuild them when a setting changes which rows exist**, not only when the data changes.
 
 ## Scheduler and Jobs
+- **Ending one pending run re-examines the runs waiting on it.** When several must end together (Pause All), end them all first and release waiters afterwards; released one at a time, a waiter is judged against its dependency's previous outcome and can start (found in review, FEAT-0024).
+- **Jobs due at the same moment must all be in flight before any is gated.** Gated one by one in `jobs.toml` order, a job listed before its dependency finds it "not run yet" and is blocked, though both were due together. `Runs::trigger_all` accepts the whole batch first (FEAT-0024).
 - **A slept-over time can be found before Windows says the PC woke.** The scheduler's own timer, or its hourly wake, may run first, so "missed" can't depend on the resume notice. Any due time reached more than 60 s late is a missed time and follows `catch_up` (FEAT-0023).
 - **A clock time in a daylight-saving gap needs the moment of the jump, which `jiff` doesn't hand out directly.** Take the later reading (`AmbiguousTimestamp::later`), then the transition just before it (`TimeZone::preceding`), asked from one second later so a time exactly at the start of the gap still finds its own jump (FEAT-0023).
 - **`jiff` keeps Windows' time zone for five minutes.** `TimeZone::system()` right after a zone change returns the old zone, and a plan rebuilt then stays wrong until the next clock notice. Call `jiff::tz::reset_system_time_zone_cache()` before reading it (found in review, FEAT-0023).
@@ -125,6 +127,9 @@ an entry here once a spike or a bug actually shows the symptom.
 - Nothing recorded yet.
 
 ## Script Macros and Child Processes
+- **`cmd /c <command>` strips the command's first and last quote** when it has more than two, so `"C:\Program Files\x.exe" --out "D:\a b"` breaks. Pass `/s /c "<command>"`: cmd then strips exactly the pair you added. `/d` keeps the user's AutoRun out of every job (found in review, FEAT-0024).
+- **A closed queue is still drained.** Runner threads looping over a channel finish everything already in it after the senders are gone, so Exit must be checked before each run starts, not only inside the wait (found in review, FEAT-0024).
+- **Exit can't wait for a script.** Joining a runner thread waits for its child, up to the script's timeout (10 minutes by default). The helper waits on a cancel event beside the process, and Exit sets it before the runners are joined (FEAT-0024).
 - **A child must join its Job Object before it runs.** Assigning it after a normal start leaves a moment in which it can start a process outside the job, which then survives a timeout. Start it with `CREATE_SUSPENDED`, assign, then resume its main thread (`ChildExt::main_thread_handle`). `child::run` does this; never spawn another way (FEAT-0022).
 - **Two threads starting children at once hand each child the other's pipes.** Pipe ends are inheritable while a child is being created, so a run's output then stays open until the *other* child exits, and the run looks hung. `child::run` starts one child at a time behind a lock of its own, whatever the standard library does inside `spawn` (not checked: the toolchain has no `rust-src`); it covers only spawns that go through the helper, so keep every spawn inside it (FEAT-0022).
 - **A program the script left running holds the output pipes open.** Reading to the end of the pipe would wait for it. `child::run` ends the job when the script exits, before collecting output (FEAT-0022, ROADMAP question 26).

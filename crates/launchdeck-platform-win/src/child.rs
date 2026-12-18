@@ -15,7 +15,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::{ChildExt, CommandExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -28,8 +28,8 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
-    CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE, ResumeThread,
-    WaitForSingleObject,
+    CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateEventW, INFINITE, ResumeThread,
+    SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
 use windows::core::PCWSTR;
@@ -63,6 +63,46 @@ pub struct ChildSpec {
     pub window: WindowMode,
     /// `None` waits for as long as the child runs.
     pub timeout: Option<Duration>,
+    /// Stops the tree when it is cancelled: Exit, or a cancelled run.
+    pub cancel: Option<Arc<Cancel>>,
+}
+
+/// Cancels every child that was given it, now and from now on. One per
+/// agent is enough for Exit.
+pub struct Cancel(HANDLE);
+
+// SAFETY: an event handle may be set and waited on from any thread, and it
+// is closed only when the last owner drops it.
+unsafe impl Send for Cancel {}
+// SAFETY: as above; `cancel` only calls SetEvent.
+unsafe impl Sync for Cancel {}
+
+impl Cancel {
+    pub fn new() -> std::io::Result<Arc<Self>> {
+        // SAFETY: no security attributes and no name; manual reset, so every
+        // waiter sees it and it stays set; the handle is owned by `Cancel`.
+        let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
+            .map_err(std::io::Error::other)?;
+        Ok(Arc::new(Self(event)))
+    }
+
+    pub fn cancel(&self) {
+        // SAFETY: the handle is valid while `self` lives.
+        let _ = unsafe { SetEvent(self.0) };
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        // SAFETY: the handle is valid while `self` lives; a zero wait only
+        // asks whether the event is set.
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateEventW and is closed only here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
 }
 
 impl ChildSpec {
@@ -76,6 +116,7 @@ impl ChildSpec {
             secret_env: Vec::new(),
             window: WindowMode::Hidden,
             timeout: None,
+            cancel: None,
         }
     }
 }
@@ -87,6 +128,8 @@ pub enum ChildEnd {
     Exited(u32),
     /// The timeout passed and the whole tree was stopped.
     TimedOut,
+    /// It was cancelled and the whole tree was stopped.
+    Cancelled,
 }
 
 /// The end of one output stream.
@@ -169,6 +212,14 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
         reason,
     };
 
+    if spec.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        // Nothing is started once cancelled.
+        return Ok(ChildOutput {
+            end: ChildEnd::Cancelled,
+            stdout: Captured::default(),
+            stderr: Captured::default(),
+        });
+    }
     let job = Job::new().map_err(|e| job_error(e.message()))?;
 
     let window = match spec.window {
@@ -229,14 +280,20 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
     let wait_ms = spec.timeout.map_or(INFINITE, |t| {
         u32::try_from(t.as_millis()).map_or(INFINITE - 1, |ms| ms.min(INFINITE - 1))
     });
-    // SAFETY: the process handle is valid while `child` lives.
-    let waited = unsafe { WaitForSingleObject(process, wait_ms) };
+    let waited = match &spec.cancel {
+        // SAFETY: both handles are valid while `child` and `spec` live.
+        Some(cancel) => unsafe { WaitForMultipleObjects(&[process, cancel.0], false, wait_ms) },
+        // SAFETY: the process handle is valid while `child` lives.
+        None => unsafe { WaitForSingleObject(process, wait_ms) },
+    };
     let timed_out = waited == WAIT_TIMEOUT;
-    if !timed_out && waited != WAIT_OBJECT_0 {
+    // The second handle is the cancel event. An exit wins when both are set.
+    let cancelled = waited.0 == WAIT_OBJECT_0.0 + 1;
+    if !timed_out && !cancelled && waited != WAIT_OBJECT_0 {
         return Err(wait_error(windows::core::Error::from_thread().message()));
     }
 
-    // Stops the tree after a timeout, and after a normal exit whatever the
+    // Stops the tree after a timeout or a cancel, and after a normal exit whatever the
     // child left running: those processes hold the output pipes open.
     // If that fails, the return drops `job`, which stops it instead; waiting
     // for the child here could outlast its timeout.
@@ -244,7 +301,9 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
     unsafe { TerminateJobObject(job.0, 1) }.map_err(|e| wait_error(e.message()))?;
     let status = child.wait().map_err(|e| wait_error(e.to_string()))?;
 
-    let end = if timed_out {
+    let end = if cancelled {
+        ChildEnd::Cancelled
+    } else if timed_out {
         ChildEnd::TimedOut
     } else {
         // Windows exit codes are unsigned (0xC0000005); `code` is their i32.
@@ -453,6 +512,37 @@ mod tests {
             deletable_within(&held, Duration::from_secs(10)),
             "cmd or ping still holds the file"
         );
+    }
+
+    #[test]
+    fn a_cancel_stops_the_child_and_what_it_started() {
+        let dir = tempfile::tempdir().expect("temp folder");
+        let held = dir.path().join("held.txt");
+        let mut spec = hold(&held);
+        spec.timeout = Some(Duration::from_secs(50));
+        let cancel = Cancel::new().expect("an event");
+        spec.cancel = Some(Arc::clone(&cancel));
+        let cancel_again = Arc::clone(&cancel);
+        let start = Instant::now();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            cancel.cancel();
+        });
+        let out = run(&spec).expect("ran");
+        canceller.join().expect("the canceller");
+        assert_eq!(out.end, ChildEnd::Cancelled);
+        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(held.exists(), "the child ran");
+        assert!(
+            deletable_within(&held, Duration::from_secs(10)),
+            "cmd or ping still holds the file"
+        );
+        // Still cancelled: nothing more is started.
+        let second = dir.path().join("second.txt");
+        let mut spec = hold(&second);
+        spec.cancel = Some(cancel_again);
+        assert_eq!(run(&spec).expect("returns").end, ChildEnd::Cancelled);
+        assert!(!second.exists(), "a child was started after the cancel");
     }
 
     /// Does nothing in a normal test run. In the copy started by the test

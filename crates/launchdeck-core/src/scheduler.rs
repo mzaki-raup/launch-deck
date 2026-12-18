@@ -7,6 +7,9 @@
 //! the thread around it. It waits on a condition variable until the next due
 //! time or a message, reads the clock again on every wake, and reports what
 //! happened as [`Event`]s; it runs nothing itself.
+//!
+//! The thread also owns [`Runs`]: what a fired trigger becomes (a run, a
+//! wait, a retry), since retries are timed here and nowhere else.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -18,6 +21,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::jobs::{CatchUp, Jobs, Trigger};
+use crate::runs::{RetryDelays, RunEvent, RunOutcome, Runs, TriggerKind};
 use crate::schedule::Schedule;
 
 /// A due time reached this late or less is simply fired late. Later than
@@ -81,6 +85,8 @@ pub enum Event {
     DroppedWhilePaused { job_id: String, slot: Timestamp },
     /// The plan was rebuilt from the clock.
     Rebuilt(ClockMove),
+    /// What became of a trigger: a run to start, a retry, a blocked run.
+    Run(RunEvent),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,13 +350,61 @@ impl Drop for ExitOnPanic {
     }
 }
 
+/// Passes the plan's events on, and hands what fired to the runs: all of one
+/// wake together, so a job waits for a dependency due at the same moment.
+fn pass(on_event: &mut impl FnMut(Event), events: Vec<Event>, runs: &mut Runs, now: Timestamp) {
+    let fired: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Fired(f) => Some(f.job_id.clone()),
+            _ => None,
+        })
+        .collect();
+    events.into_iter().for_each(&mut *on_event);
+    // Once per job: two of its schedules, or a catch-up run and a due time,
+    // can fire in one wake.
+    let mut ids: Vec<&str> = Vec::with_capacity(fired.len());
+    for id in &fired {
+        if !ids.contains(&id.as_str()) {
+            ids.push(id);
+        }
+    }
+    let started = runs.trigger_all(&ids, TriggerKind::Schedule, now);
+    started.into_iter().map(Event::Run).for_each(on_event);
+}
+
 /// A message to the scheduler thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
     Stop,
     /// Tray **Pause All**.
     Paused(bool),
     ClockMoved(ClockMove),
+    /// A trigger the scheduler doesn't time itself: a manual run.
+    Trigger {
+        job_id: String,
+        kind: TriggerKind,
+    },
+    /// A runner finished the attempt [`RunEvent::Start`] handed out.
+    RunEnded {
+        run: u64,
+        outcome: RunOutcome,
+    },
+}
+
+/// Sends messages to the scheduler thread from any thread.
+#[derive(Clone)]
+pub struct Sender(Arc<Shared>);
+
+impl Sender {
+    pub fn send(&self, message: Message) {
+        self.0
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(message);
+        self.0.wake.notify_one();
+    }
 }
 
 struct Shared {
@@ -370,6 +424,7 @@ impl Scheduler {
     pub fn start(
         jobs: &Jobs,
         clock: Arc<dyn Clock>,
+        delays: RetryDelays,
         mut on_event: impl FnMut(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
@@ -377,6 +432,7 @@ impl Scheduler {
             wake: Condvar::new(),
         });
         let mut planner = Planner::new(jobs, clock.now(), clock.time_zone());
+        let mut runs = Runs::new(jobs, delays);
         let thread_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("scheduler".into())
@@ -394,26 +450,47 @@ impl Scheduler {
                     // found at the next wake, the hourly one at the latest.
                     let tz = clock.time_zone();
                     if tz != *planner.time_zone() {
-                        planner
-                            .clock_moved(now, tz, ClockMove::Changed)
-                            .into_iter()
-                            .for_each(&mut on_event);
+                        let events = planner.clock_moved(now, tz, ClockMove::Changed);
+                        runs.clock_moved(now);
+                        pass(&mut on_event, events, &mut runs, now);
                     }
-                    planner.wake(now).into_iter().for_each(&mut on_event);
-                    let sleep = planner.next_due().map(|due| {
+                    pass(&mut on_event, planner.wake(now), &mut runs, now);
+                    let retries = runs.wake(now);
+                    retries.into_iter().map(Event::Run).for_each(&mut on_event);
+                    let next = match (planner.next_due(), runs.next_due()) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let sleep = next.map(|due| {
                         Duration::try_from(due.duration_since(now))
                             .unwrap_or(Duration::ZERO)
                             .min(LONGEST_SLEEP)
                     });
                     for message in thread_shared.wait(sleep) {
-                        match message {
+                        let run_events = match message {
                             Message::Stop => return,
-                            Message::Paused(paused) => planner.set_paused(paused),
-                            Message::ClockMoved(why) => planner
-                                .clock_moved(clock.now(), clock.time_zone(), why)
-                                .into_iter()
-                                .for_each(&mut on_event),
-                        }
+                            Message::Paused(paused) => {
+                                planner.set_paused(paused);
+                                runs.set_paused(paused, clock.now())
+                            }
+                            Message::ClockMoved(why) => {
+                                let now = clock.now();
+                                let events = planner.clock_moved(now, clock.time_zone(), why);
+                                runs.clock_moved(now);
+                                pass(&mut on_event, events, &mut runs, now);
+                                Vec::new()
+                            }
+                            Message::Trigger { job_id, kind } => {
+                                runs.trigger(&job_id, kind, clock.now())
+                            }
+                            Message::RunEnded { run, outcome } => {
+                                runs.ended(run, outcome, clock.now())
+                            }
+                        };
+                        run_events
+                            .into_iter()
+                            .map(Event::Run)
+                            .for_each(&mut on_event);
                     }
                 }
             })?;
@@ -424,12 +501,12 @@ impl Scheduler {
     }
 
     pub fn send(&self, message: Message) {
-        self.shared
-            .inbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(message);
-        self.shared.wake.notify_one();
+        self.sender().send(message);
+    }
+
+    /// A handle for other threads, such as the runners.
+    pub fn sender(&self) -> Sender {
+        Sender(Arc::clone(&self.shared))
     }
 }
 
@@ -467,6 +544,7 @@ impl Shared {
 mod tests {
     use super::*;
     use crate::jobs;
+    use crate::runs::RunEvent;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
@@ -739,7 +817,7 @@ mod tests {
             reads: AtomicUsize::new(0),
         });
         let (events, received) = mpsc::channel();
-        let scheduler = Scheduler::start(&jobs, clock.clone(), move |e| {
+        let scheduler = Scheduler::start(&jobs, clock.clone(), RetryDelays::default(), move |e| {
             let _ = events.send(e);
         })
         .expect("the thread starts");
@@ -781,10 +859,78 @@ mod tests {
             now: Mutex::new(ts("2026-06-01T08:00:00Z")),
             reads: AtomicUsize::new(0),
         });
-        let scheduler =
-            Scheduler::start(&Jobs::default(), clock.clone(), |_| {}).expect("the thread starts");
+        let scheduler = Scheduler::start(
+            &Jobs::default(),
+            clock.clone(),
+            RetryDelays::default(),
+            |_| {},
+        )
+        .expect("the thread starts");
         clock.settles_at(2);
         scheduler.send(Message::Paused(true));
         drop(scheduler);
+    }
+
+    #[test]
+    fn the_thread_starts_runs_and_times_their_retries() {
+        let jobs = load(&job("a", "", "{ schedule = \"daily at 09:00\" }"));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        let scheduler = Scheduler::start(&jobs, clock.clone(), RetryDelays::default(), move |e| {
+            if let Event::Run(run) = e {
+                let _ = events.send(run);
+            }
+        })
+        .expect("the thread starts");
+        let wait = Duration::from_secs(10);
+        let started = |received: &mpsc::Receiver<RunEvent>| match received.recv_timeout(wait) {
+            Ok(RunEvent::Start(request)) => request,
+            other => panic!("expected a start, got {other:?}"),
+        };
+        let failed = || RunOutcome::Failure {
+            retryable: true,
+            error: "exit code 1".into(),
+        };
+
+        // A manual run: one attempt, and its failure ends it.
+        let sender = scheduler.sender();
+        sender.send(Message::Trigger {
+            job_id: "a".into(),
+            kind: TriggerKind::Manual,
+        });
+        let manual = started(&received);
+        assert_eq!((manual.trigger, manual.attempt), (TriggerKind::Manual, 1));
+        sender.send(Message::RunEnded {
+            run: manual.run,
+            outcome: failed(),
+        });
+        assert!(matches!(
+            received.recv_timeout(wait),
+            Ok(RunEvent::Ended { retry_at: None, .. })
+        ));
+
+        // The 09:00 run fails: a retry is planned 60 s on, and the thread
+        // sleeps until then instead of until tomorrow.
+        *clock.now.lock().expect("clock") = ts("2026-06-01T09:00:00Z");
+        scheduler.send(Message::ClockMoved(ClockMove::Resumed));
+        let first = started(&received);
+        assert_eq!((first.trigger, first.attempt), (TriggerKind::Schedule, 1));
+        scheduler.send(Message::RunEnded {
+            run: first.run,
+            outcome: failed(),
+        });
+        match received.recv_timeout(wait) {
+            Ok(RunEvent::Ended { retry_at, .. }) => {
+                assert_eq!(retry_at, Some(ts("2026-06-01T09:01:00Z")));
+            }
+            other => panic!("expected the failed attempt, got {other:?}"),
+        }
+        assert!(received.recv_timeout(Duration::from_millis(200)).is_err());
+        *clock.now.lock().expect("clock") = ts("2026-06-01T09:01:00Z");
+        scheduler.send(Message::ClockMoved(ClockMove::Resumed));
+        assert_eq!(started(&received).attempt, 2);
     }
 }

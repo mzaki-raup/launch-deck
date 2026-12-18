@@ -106,7 +106,7 @@ M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until t
 |---|---|
 | **UI thread** (main) | Win32 message loop: tray icon and menu, notifications, hotkeys (`RegisterHotKey`), session events (lock, logoff, sleep, resume). Never blocks. |
 | **Scheduler thread** | A min-heap of `(next_due, job_id)`, the dependency graph, retry timers. Waits on a condition variable with a bounded timeout; re-plans after resume and clock changes. |
-| **Runner pool** (2–4 threads) | Executes runs: mounts, sync passes, script processes. A sync job's copy work runs here. |
+| **Runner pool** (2–4 threads, `runner-1` on, by the PC's processors) | Executes runs: mounts, sync passes, script processes. A sync job's copy work runs here. Checks a run's conditions first. |
 | **Watcher thread** | Owns the `notify` watchers; debounces events and turns them into run requests. |
 | **Input thread** | Only while recording or playing an input macro: owns the low-level mouse hook (`WH_MOUSE_LL`), which needs its own message loop, and the `SendInput` playback. Exits when idle. |
 | **IPC thread** | Named-pipe server for the settings process, `--run`, `--dismount-all` and the supervisor heartbeat. |
@@ -150,7 +150,7 @@ The schedule forms, daylight saving, month ends, missed times and the scheduler 
 ### 4.3 Conditions and dependencies
 
 - **Conditions** are checked when a trigger fires: `on_ac_power`, `path_exists`, `host_reachable` (TCP connect to port 445 with a 2 s timeout), `idle_for` (`GetLastInputInfo`), and later `network_name` (refused at load until FEAT-0035 builds it, question 31). A failed condition records a `skipped` run with the reason — it is not an error and is not retried.
-- **Dependencies** (`depends_on = ["j-7f3a", "j-2b19"]`) name jobs by their stable `id`, never by `name`, so renaming a job never breaks a chain; the settings app shows and picks them by name. They gate a run until each named job has succeeded **in this session** (for `mount`) or **in its latest run** (for others). If a dependency failed for good, the dependent run is recorded as `blocked`, with the dependency named.
+- **Dependencies** (`depends_on = ["j-7f3a", "j-2b19"]`) name jobs by their stable `id`, never by `name`, so renaming a job never breaks a chain; the settings app shows and picks them by name. They gate a run until each named job has succeeded **in this session** (for `mount`) or **in its latest run** (for others). If a dependency failed for good, the dependent run is recorded as `blocked`, with the dependency named. A dependency that is running or waiting to retry is waited for; one that hasn't run in this session blocks at once (question 34). `warning` counts as success here and for `after`, a guard stop as failure (question 38).
 - The dependency graph is checked for cycles when `jobs.toml` loads; a cycle is a load error naming the jobs.
 
 ### 4.4 Retry policy
@@ -163,9 +163,11 @@ From the idea, made explicit. "Retry only three times" is read as **three retrie
 | `realtime` | **5** | user-set, default 15 s |
 | `manual`, `hotkey` | 0 (the user is watching) | — |
 
-- Both delays are global defaults in `config.toml` (`[retry]`) and can be overridden per job.
+- Both delays are global defaults in `config.toml` (`[retry]`) and can be overridden per job. The counts are fixed, not settings (question 36).
 - "For that scheduled time": the retries belong to one scheduled slot. If the next slot arrives while retries are still pending, the pending retries are dropped and logged, and the new slot starts with a fresh count.
-- Only **retryable** failures retry: I/O errors, a share or host unreachable, a locked file, a non-zero script exit (unless the job lists that exit code as final). A configuration error, a wrong password or a mass-deletion stop does **not** retry — retrying them only repeats the harm or the lock-out.
+- Only **retryable** failures retry: I/O errors, a share or host unreachable, a locked file, a non-zero script exit (unless the job lists that exit code as final). A script's timeout retries too (question 37). A configuration error, a wrong password or a mass-deletion stop does **not** retry — retrying them only repeats the harm or the lock-out.
+- A job never runs twice at once: a trigger that fires while its run is still going is dropped and logged (question 35).
+- The gate, the retry timers, what a finished run sets off, Pause All and Exit are pinned in [docs/specs/runner.md](specs/runner.md) (accepted; questions 34–39).
 
 ### 4.5 Runs and outcomes
 
@@ -402,6 +404,7 @@ CRDT and OT (PROPOSAL §4), cloud APIs, Volume Shadow Copy, ACL/ownership copyin
   - The job is ended when the child exits, so a program the script left running is stopped with it (open question 26 asks whether that should change). Those programs hold the output pipes, and a run would otherwise not end until they did.
   - Children start one at a time: pipe handles are inheritable while a child is being created, and two starts at once would hand each child the other's pipes.
   - An error from the helper names the program only, never an argument or the environment.
+  - A run can be cancelled: the helper waits on a cancel event beside the process and stops the tree when it is set. Exit sets it, so the agent never waits for a script's timeout (FEAT-0024).
 - stdout and stderr are captured (UTF-8, falling back to the OEM code page, which console programs write by default; the agent has no console to ask), each read on its own thread and kept as the run's last 64 KiB in the history, and written line by line to the `macro` log category.
 - Optional **run as admin** per job: launched through `ShellExecuteExW` with `runas`, which shows a UAC prompt every time. Output capture is not available for elevated runs, and the UI says so.
 
@@ -488,10 +491,8 @@ auto_lock_idle = "0m"          # 0 = never
 lock_on_windows_lock = false
 lock_on_sleep = true
 
-[retry]
-scheduled_attempts = 3
+[retry]                     # delays only: the counts are fixed (§4.4, question 36)
 scheduled_delay = "60s"
-realtime_attempts = 5
 realtime_delay = "15s"
 
 [sync]

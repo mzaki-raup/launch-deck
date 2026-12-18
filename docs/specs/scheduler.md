@@ -210,13 +210,14 @@ value. It deletes and writes nothing.
 - A false condition is `skipped`, with the reason, in the `scheduler` log
   (and the run history from FEAT-0025). A share that is down therefore shows
   as "skipped: \\nas isn't reachable", not as a failure.
-- A due job whose previous run is still going is the runner's decision
-  (FEAT-0024); the scheduler fires it and plans the next time regardless.
+- A due job whose previous run is still going is dropped and logged
+  ([runner.md §4.1](runner.md#41-one-run-of-a-job-at-a-time-decided-question-35)); the next time is planned regardless.
 - The scheduler thread or the runner thread panicking ends the agent
   (exit code 101, after the crash report is written), so the supervisor
   restarts it (DESIGN §12); a scheduler that died quietly would be worse.
-- On Exit the runner finishes the check it is in and leaves the rest of its
-  queue, so a dead share can't hold Exit up for long.
+- On Exit every running child is stopped and the runners end
+  ([runner.md §7](runner.md#7-scheduling-threads-and-idle-cost)); a condition check on a dead share can still
+  hold a runner, and Exit with it, until that check gives up.
 
 ## 9. Implementation notes
 
@@ -231,8 +232,8 @@ value. It deletes and writes nothing.
   `GetLastInputInfo`, the TCP check), and the tray's hidden window passing on
   resume and clock changes.
 - `apps/launchdeck`: starts the scheduler at start (nothing is due at the
-  moment a plan is made), stops it on Exit, and until FEAT-0024 has one thread that receives fired triggers,
-  checks conditions and logs what would run.
+  moment a plan is made), stops it on Exit, and hands what fires to the runner pool
+  ([runner.md](runner.md)).
 - New dependency: `jiff` 1.1 in `launchdeck-core` (ADR-029, accepted).
 
 ## 10. Open questions
@@ -266,8 +267,7 @@ Seen in the running agent on a scratch data folder: jobs due every minute
 fired on the minute, 7 to 15 ms late, and a false `path_exists` was logged as
 `skipped` with its reason.
 
-Not yet: nothing runs (the runner is FEAT-0024, so a fired trigger is a log
-line); `skipped` isn't a run record, and catch-up after the PC was off isn't
+Since FEAT-0024 a fired trigger becomes a run ([runner.md](runner.md)). Not yet: `skipped` isn't a run record, and catch-up after the PC was off isn't
 built (both FEAT-0025). Not checked in the running agent: Pause All, a real
 sleep and resume, a real clock or time-zone change, `host_reachable` against
 a real host, `idle_for`, and battery power.

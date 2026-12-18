@@ -3,8 +3,8 @@
 One spec per area, written from
 [.claude/templates/spec-area.md](../../.claude/templates/spec-area.md) when an
 area is about to be built and its section of [DESIGN.md](../DESIGN.md) is not
-enough to work from. So far: [jobs.md](jobs.md), [vault.md](vault.md) and
-[scheduler.md](scheduler.md); DESIGN.md is the spec for every other
+enough to work from. So far: [jobs.md](jobs.md), [vault.md](vault.md),
+[scheduler.md](scheduler.md) and [runner.md](runner.md); DESIGN.md is the spec for every other
 area.
 
 Likely first specs, in roadmap order: `scheduler.md` (M1), `vault.md` (M1),
