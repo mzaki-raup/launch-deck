@@ -32,8 +32,8 @@ use tracing_subscriber::{Layer, Registry};
 pub use redact::Redactor;
 
 /// The log categories, each with its own file (DESIGN §13.1). M0 had five;
-/// `vault` came with FEAT-0020; the others arrive with the milestone that
-/// writes to them.
+/// `vault` came with FEAT-0020 and `mount` with FEAT-0026; the others arrive
+/// with the milestone that writes to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     Activity,
@@ -42,16 +42,18 @@ pub enum Category {
     Supervisor,
     Perf,
     Vault,
+    Mount,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 7] = [
         Category::Activity,
         Category::Error,
         Category::Scheduler,
         Category::Supervisor,
         Category::Perf,
         Category::Vault,
+        Category::Mount,
     ];
 
     /// The name used as a `tracing` target and as the file stem.
@@ -63,6 +65,7 @@ impl Category {
             Category::Supervisor => "supervisor",
             Category::Perf => "perf",
             Category::Vault => "vault",
+            Category::Mount => "mount",
         }
     }
 
@@ -94,7 +97,7 @@ impl Category {
 pub struct LogConfig {
     pub logs_dir: PathBuf,
     pub redactor: Redactor,
-    levels: [LevelFilter; 6],
+    levels: [LevelFilter; 7],
     /// Rotate a category's file when it would pass this size (2 MB).
     pub max_file_bytes: u64,
     /// Files per category, the live one included (5).
@@ -212,7 +215,7 @@ pub fn start(config: LogConfig) -> std::io::Result<(Dispatch, LogHandle)> {
 
 struct CategoryLayer {
     tx: Sender<Msg>,
-    levels: [LevelFilter; 6],
+    levels: [LevelFilter; 7],
     dropped: Arc<AtomicU64>,
 }
 

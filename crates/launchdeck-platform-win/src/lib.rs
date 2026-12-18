@@ -12,6 +12,8 @@ pub mod dpapi;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
+pub mod keypipe;
+#[cfg(windows)]
 mod os_version;
 #[cfg(windows)]
 pub mod system;
@@ -21,6 +23,8 @@ pub mod theme;
 pub mod tray;
 #[cfg(windows)]
 pub mod vault_window;
+#[cfg(windows)]
+pub mod veracrypt;
 
 #[cfg(windows)]
 pub use console::{attach_parent_console, show_error};

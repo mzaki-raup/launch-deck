@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::TrySendError;
 use jiff::Timestamp;
@@ -15,6 +15,7 @@ use launchdeck_core::config::RetrySettings;
 use launchdeck_core::duration;
 use launchdeck_core::history::{Attempt, End, History, Record, Recorder};
 use launchdeck_core::jobs::{Job, Jobs, Runtime, ScriptJob, Trigger, Window, Work};
+use launchdeck_core::mount::Known;
 use launchdeck_core::paths::TokenValues;
 use launchdeck_core::runner::{self, Pool};
 use launchdeck_core::runs::{
@@ -27,6 +28,9 @@ use launchdeck_platform_win::child::{
 };
 use launchdeck_platform_win::system;
 
+use crate::mounts::Mounts;
+use crate::vault_desk::VaultDesk;
+
 /// The scheduler and the runner pool. Dropping it cancels what is running
 /// and stops both.
 pub struct Scheduling {
@@ -35,6 +39,7 @@ pub struct Scheduling {
     scheduler: Option<Scheduler>,
     pool: Option<Pool>,
     cancel: Arc<Cancel>,
+    desk: Arc<VaultDesk>,
     // Dropped after both, so what they recorded last is written.
     _history: History,
 }
@@ -44,6 +49,8 @@ pub struct HistoryPart {
     pub history: History,
     /// Since when each scheduled job's times count as missed.
     pub since: HashMap<String, Timestamp>,
+    /// The volume each mount job mounted last.
+    pub mounts: HashMap<String, Known>,
     pub redactor: Redactor,
 }
 
@@ -54,10 +61,12 @@ impl Scheduling {
         data_root: &Path,
         retry: RetrySettings,
         history: HistoryPart,
+        desk: Arc<VaultDesk>,
     ) -> std::io::Result<Self> {
         let HistoryPart {
             history,
             since,
+            mounts,
             redactor,
         } = history;
         match TimeZone::try_system() {
@@ -116,10 +125,19 @@ impl Scheduling {
         let scheduler =
             Scheduler::start_since(&jobs, Arc::new(SystemClock), delays, &since, on_event)?;
         let cancel = Cancel::new()?;
+        let data_root = data_root.display().to_string();
         let runner = Runner {
             jobs,
+            mounts: Mounts {
+                desk: Arc::clone(&desk),
+                known: Mutex::new(mounts),
+                history: history.recorder(),
+                cancel: Arc::clone(&cancel),
+                tokens: tokens.clone(),
+                data_root: data_root.clone(),
+            },
             tokens,
-            data_root: data_root.display().to_string(),
+            data_root,
             cancel: Arc::clone(&cancel),
             history: history.recorder(),
             redactor,
@@ -140,6 +158,7 @@ impl Scheduling {
             scheduler: Some(scheduler),
             pool: Some(pool),
             cancel,
+            desk,
             _history: history,
         })
     }
@@ -174,6 +193,8 @@ impl Drop for Scheduling {
         // start nothing more. A run that was in hand is logged as cancelled
         // by its runner; nothing reads its outcome any more.
         self.cancel.cancel();
+        // A run waiting for the vault is let go too.
+        self.desk.close();
         drop(self.scheduler.take());
         drop(self.pool.take());
     }
@@ -230,6 +251,7 @@ struct Runner {
     history: Recorder,
     /// For what goes into the history, as the log redacts its own lines.
     redactor: Redactor,
+    mounts: Mounts,
 }
 
 impl Runner {
@@ -270,10 +292,8 @@ impl Runner {
         );
         let (outcome, output) = match &job.work {
             Work::Script(script) => self.run_script(&job.id, script),
-            Work::VeraCrypt(_) => (
-                not_retried("this version can't run VeraCrypt mount jobs yet (FEAT-0026)".into()),
-                None,
-            ),
+            // Nothing VeraCrypt writes is kept (docs/specs/mounts.md §7).
+            Work::VeraCrypt(veracrypt) => (self.mounts.run(&job.id, veracrypt), None),
             Work::Share(_) => (
                 not_retried("this version can't run network share jobs yet (FEAT-0027)".into()),
                 None,
@@ -309,6 +329,7 @@ impl Runner {
             }
             RunOutcome::Failure { error: why, .. }
             | RunOutcome::Skipped { reason: why }
+            | RunOutcome::Blocked { reason: why }
             | RunOutcome::Stopped { reason: why } => (None, Some(why)),
             RunOutcome::Cancelled => (None, None),
         };
@@ -646,6 +667,10 @@ fn log_ended(request: &RunRequest, outcome: &RunOutcome, retry_at: Option<Timest
             target: "scheduler",
             "job '{id}': skipped: {reason}"
         ),
+        RunOutcome::Blocked { reason } => tracing::error!(
+            target: "scheduler",
+            "job '{id}': blocked: {reason}"
+        ),
         RunOutcome::Cancelled => tracing::warn!(
             target: "scheduler",
             "job '{id}': cancelled (attempt {attempt})"
@@ -732,8 +757,22 @@ mod tests {
                 userprofile: dir.clone(),
                 desktop: dir.clone(),
             },
-            data_root: dir,
+            data_root: dir.clone(),
             cancel: Cancel::new().expect("an event"),
+            mounts: Mounts {
+                desk: Arc::new(VaultDesk::default()),
+                known: Mutex::new(HashMap::new()),
+                history: history.recorder(),
+                cancel: Cancel::new().expect("an event"),
+                tokens: TokenValues {
+                    ld_drive: String::new(),
+                    ld_data: dir.clone(),
+                    ld_exe_dir: dir.clone(),
+                    userprofile: dir.clone(),
+                    desktop: dir.clone(),
+                },
+                data_root: dir,
+            },
         };
         Fixture {
             runner,

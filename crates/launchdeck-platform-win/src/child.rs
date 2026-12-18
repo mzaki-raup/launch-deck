@@ -52,6 +52,9 @@ pub struct ChildSpec {
     pub program: PathBuf,
     /// Quoted for the child by the standard library's rules.
     pub args: Vec<OsString>,
+    /// Arguments that follow `args` and are secret: VeraCrypt's password
+    /// after `/p`, the one secret that goes on a command line (ADR-024).
+    pub secret_args: Vec<SecretString>,
     /// Appended to the command line as written, for `cmd /c <command>`, whose
     /// own parsing the usual quoting would break.
     pub raw_args: Option<OsString>,
@@ -65,6 +68,9 @@ pub struct ChildSpec {
     pub timeout: Option<Duration>,
     /// Stops the tree when it is cancelled: Exit, or a cancelled run.
     pub cancel: Option<Arc<Cancel>>,
+    /// Called with the child's process id once it is in its job and before
+    /// it runs, so whoever will serve it knows it first (the keyfile pipe).
+    pub on_start: Option<Box<dyn Fn(u32) + Send + Sync>>,
 }
 
 /// Cancels every child that was given it, now and from now on. One per
@@ -110,6 +116,7 @@ impl ChildSpec {
         Self {
             program: program.into(),
             args: Vec::new(),
+            secret_args: Vec::new(),
             raw_args: None,
             working_dir: None,
             env: Vec::new(),
@@ -117,6 +124,7 @@ impl ChildSpec {
             window: WindowMode::Hidden,
             timeout: None,
             cancel: None,
+            on_start: None,
         }
     }
 }
@@ -229,6 +237,9 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
     let mut child = {
         let mut command = Command::new(&spec.program);
         command.args(&spec.args);
+        for secret in &spec.secret_args {
+            command.arg(secret.expose_secret());
+        }
         if let Some(raw) = &spec.raw_args {
             command.raw_arg(raw);
         }
@@ -271,6 +282,9 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
     let stdout = capture("child-stdout", stdout).map_err(|e| wait_error(e.to_string()))?;
     let stderr = capture("child-stderr", stderr).map_err(|e| wait_error(e.to_string()))?;
 
+    if let Some(on_start) = &spec.on_start {
+        on_start(child.id());
+    }
     let thread = HANDLE(child.main_thread_handle().as_raw_handle());
     // SAFETY: the main thread's handle is valid while `child` lives.
     if unsafe { ResumeThread(thread) } == u32::MAX {

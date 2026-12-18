@@ -3,7 +3,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cli;
+mod mounts;
 mod scheduling;
+mod vault_desk;
 mod vault_ui;
 
 use std::path::{Path, PathBuf};
@@ -15,7 +17,8 @@ use launchdeck_core::config::{self, Config, LogLevel, Theme};
 use launchdeck_core::data_dir::{self, DataDir};
 use launchdeck_core::history::{self, Db, History};
 use launchdeck_core::jobs::Trigger;
-use launchdeck_core::jobs::{self, Jobs};
+use launchdeck_core::jobs::{self, Jobs, Work};
+use launchdeck_core::paths;
 use launchdeck_core::scheduler::ClockMove;
 use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
@@ -151,12 +154,22 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         }
     };
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
+    let dismount_on_exit = started.config.general.dismount_on_exit;
+    // For Exit, when no VeraCrypt is installed: a job's portable copy.
+    let portable_veracrypt = started.jobs.jobs.iter().find_map(|j| match &j.work {
+        Work::VeraCrypt(v) => v
+            .veracrypt_path
+            .as_ref()
+            .map(|p| paths::expand(p, &tokens, &started.dd.root().display().to_string())),
+        _ => None,
+    });
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
         tokens,
         started.dd.root(),
         started.config.retry,
         history,
+        vault.desk(),
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -164,41 +177,50 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = tray::run(options, move |event, ui| match event {
-        UiEvent::PauseChanged(paused) => {
-            tracing::info!("pause all: {paused}");
-            scheduling.paused(paused);
-        }
-        UiEvent::Ready => {
-            if let Some(jobs) = menu_jobs.take() {
-                ui.set_jobs(jobs);
+    let result = tray::run(options, move |event, ui| {
+        match event {
+            UiEvent::PauseChanged(paused) => {
+                tracing::info!("pause all: {paused}");
+                scheduling.paused(paused);
             }
-            vault.ready(ui);
-        }
-        UiEvent::RunJob(id) => {
-            tracing::info!("run job chosen in the tray: '{id}'");
-            scheduling.run_now(id);
-        }
-        UiEvent::UnlockVault => vault.open_window(ui),
-        UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
-        UiEvent::Idle => vault.lock(ui, LockReason::Idle),
-        UiEvent::Wake => vault.collect(ui),
-        UiEvent::VaultWindow(e) => vault.window_event(e, ui),
-        other => {
-            tracing::info!("{}", ui_event_text(&other));
-            match other {
-                UiEvent::SessionLocked => vault.session_locked(ui),
-                UiEvent::SessionUnlocked => vault.session_unlocked(ui),
-                UiEvent::Suspending => vault.suspending(ui),
-                UiEvent::Resumed => {
-                    vault.resumed(ui);
-                    scheduling.clock_moved(ClockMove::Resumed);
+            UiEvent::Ready => {
+                if let Some(jobs) = menu_jobs.take() {
+                    ui.set_jobs(jobs);
                 }
-                UiEvent::ClockChanged => scheduling.clock_moved(ClockMove::Changed),
-                _ => {}
+                vault.ready(ui);
+            }
+            UiEvent::RunJob(id) => {
+                tracing::info!("run job chosen in the tray: '{id}'");
+                scheduling.run_now(id);
+            }
+            UiEvent::UnlockVault => vault.open_window(ui),
+            UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
+            UiEvent::Idle => vault.lock(ui, LockReason::Idle),
+            UiEvent::Wake => vault.collect(ui),
+            UiEvent::VaultWindow(e) => vault.window_event(e, ui),
+            other => {
+                tracing::info!("{}", ui_event_text(&other));
+                match other {
+                    UiEvent::SessionLocked => vault.session_locked(ui),
+                    UiEvent::SessionUnlocked => vault.session_unlocked(ui),
+                    UiEvent::Suspending => vault.suspending(ui),
+                    UiEvent::Resumed => {
+                        vault.resumed(ui);
+                        scheduling.clock_moved(ClockMove::Resumed);
+                    }
+                    UiEvent::ClockChanged => scheduling.clock_moved(ClockMove::Changed),
+                    _ => {}
+                }
             }
         }
+        // Whatever happened may be what a run is waiting for.
+        vault.serve_desk(ui);
     });
+    // Every run has been stopped by now: the handler, and the scheduler and
+    // runners in it, are gone.
+    if result.is_ok() && dismount_on_exit {
+        mounts::dismount_all(portable_veracrypt.as_deref());
+    }
     if let Err(e) = &result {
         tracing::error!("the tray icon failed: {e}");
     }
@@ -248,7 +270,7 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
             }
         );
     }
-    let (db, since) = (begun.db, begun.since);
+    let (db, since, mounts) = (begun.db, begun.since, begun.mounts);
     let history = History::start(db, started.config.history.keep_days, now, |e, lost| {
         if lost == 0 {
             tracing::error!("old runs couldn't be removed from the run history: {e}");
@@ -267,6 +289,7 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
     Ok(scheduling::HistoryPart {
         history,
         since,
+        mounts,
         redactor: redactor(&started.exe, &started.dd, &started.config),
     })
 }

@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **VeraCrypt mount jobs** (FEAT-0026): a `mount` job with `target = "veracrypt"` mounts a container at its letter with the password or keyfile from the vault, unelevated and with no prompt; a container already at its letter is success; `action = "dismount"` dismounts, never by force
+- A keyfile kept in the vault reaches VeraCrypt over a one-time pipe and is never written to disk; a password goes on VeraCrypt's command line, which is logged only as `/p ***` (FEAT-0026, ADR-024)
+- A mount due while the vault is locked asks for the vault once and waits; if it stays locked the run is `blocked` and not retried (FEAT-0026, question 47)
+- **Exit dismounts every VeraCrypt volume** on the PC unless `[general] dismount_on_exit = false`; a volume with open files stays mounted and is reported (FEAT-0026, question 48)
+- New log file `mount.log`; the state database is now version 2 (it remembers the volume each job mounted) and a version 1 one is upgraded at start (FEAT-0026)
 - **Run history** (FEAT-0025): every attempt of every run is a row in `state\launchdeck.db`, with a script's output; kept 90 days (`[history] keep_days`), output of successful runs 7 days
 - A job that missed a scheduled time while Launch Deck was off now runs once at start (FEAT-0025)
 - A run cut off by a crash is recorded as failed at the next start; a damaged history database is set aside and a new one started; one from a newer Launch Deck is refused (FEAT-0025)

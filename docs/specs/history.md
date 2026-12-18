@@ -113,7 +113,8 @@ The 7 days for the output of successful runs are fixed.
 - SQLite through `rusqlite` with `bundled` (ADR-007), WAL mode,
   `synchronous = NORMAL`, `temp_store = MEMORY` so SQLite never writes a
   temporary file outside the data folder.
-- **Schema version** in `PRAGMA user_version`. This spec is version 1. An
+- **Schema version** in `PRAGMA user_version`. The run history is version 1;
+  version 2 adds the `mounts` table ([mounts.md §5.2](mounts.md)). An
   empty file is brought to the current version in one transaction; each
   later version is one more step in the same list.
 - Table `runs` (§4.2), with indexes on `started_at` and on

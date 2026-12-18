@@ -43,6 +43,8 @@ pub struct Config {
     pub retry: RetrySettings,
     #[serde(default)]
     pub history: HistorySettings,
+    #[serde(default)]
+    pub general: GeneralSettings,
 }
 
 impl Default for Config {
@@ -54,6 +56,24 @@ impl Default for Config {
             ui: UiSettings::default(),
             retry: RetrySettings::default(),
             history: HistorySettings::default(),
+            general: GeneralSettings::default(),
+        }
+    }
+}
+
+/// `[general]` (DESIGN §10.3). Its other keys, `start_with_windows` and
+/// `start_delay`, arrive with FEAT-0029 and are passed over until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct GeneralSettings {
+    /// Dismount every VeraCrypt volume on Exit (docs/specs/mounts.md §4.7).
+    #[serde(default = "default_true")]
+    pub dismount_on_exit: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            dismount_on_exit: true,
         }
     }
 }
@@ -265,6 +285,25 @@ pub fn parse(text: &str, shown: &str) -> Result<Config, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dismount_on_exit_is_on_unless_turned_off() {
+        assert!(Config::default().general.dismount_on_exit);
+        let with_others = "[general]\nstart_with_windows = false\n";
+        assert!(
+            parse(with_others, "config.toml")
+                .expect("parses")
+                .general
+                .dismount_on_exit
+        );
+        let off = "[general]\ndismount_on_exit = false\n";
+        assert!(
+            !parse(off, "config.toml")
+                .expect("parses")
+                .general
+                .dismount_on_exit
+        );
+    }
 
     #[test]
     fn a_missing_file_means_the_defaults() {

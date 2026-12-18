@@ -12,13 +12,14 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params};
 
+use crate::mount::Known;
 use crate::runs::{Ended, TriggerKind};
 use crate::scheduler::ExitOnPanic;
 
 pub const FILE_NAME: &str = "launchdeck.db";
 
 /// The schema this build reads and writes (`PRAGMA user_version`).
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// Records that may wait for the disk before a sender has to.
 pub const QUEUE: usize = 1024;
@@ -32,7 +33,8 @@ const PRUNE_EVERY: SignedDuration = SignedDuration::from_hours(24);
 pub const INTERRUPTED: &str = "Launch Deck stopped before this run ended";
 
 /// Each step brings the schema one version on; step 0 makes version 1.
-const STEPS: [&str; SCHEMA as usize] = ["
+const STEPS: [&str; SCHEMA as usize] = [
+    "
     CREATE TABLE runs (
         id INTEGER PRIMARY KEY,
         run_id INTEGER NOT NULL,
@@ -54,7 +56,16 @@ const STEPS: [&str; SCHEMA as usize] = ["
         job_id TEXT PRIMARY KEY,
         since INTEGER NOT NULL
     );
-"];
+",
+    "
+    CREATE TABLE mounts (
+        job_id TEXT PRIMARY KEY,
+        volume TEXT NOT NULL,
+        serial INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -122,6 +133,13 @@ pub enum Record {
         job_id: String,
         at: Timestamp,
     },
+    /// A mount job mounted `volume`, whose file system has this serial
+    /// number (docs/specs/mounts.md §5.2).
+    Mounted {
+        job_id: String,
+        known: Known,
+        at: Timestamp,
+    },
 }
 
 /// A row, as read back.
@@ -161,6 +179,8 @@ pub struct Begun {
     pub interrupted: usize,
     /// Since when each scheduled job's times count as missed.
     pub since: HashMap<String, Timestamp>,
+    /// The volume each mount job mounted last.
+    pub mounts: HashMap<String, Known>,
 }
 
 /// A batch that wasn't stored in full.
@@ -219,12 +239,14 @@ impl Db {
         let Opened { mut db, was } = Self::open(state_dir)?;
         let interrupted = db.fail_interrupted()?;
         let since = db.baselines(jobs, now)?;
+        let mounts = db.mounts()?;
         Ok(Begun {
             db,
             was,
             set_aside: None,
             interrupted,
             since,
+            mounts,
         })
     }
 
@@ -485,6 +507,19 @@ impl Db {
                     tx.prepare_cached("UPDATE jobs_seen SET since = ?2 WHERE job_id = ?1")?
                         .execute(params![job_id, at.as_millisecond()])?;
                 }
+                Record::Mounted { job_id, known, at } => {
+                    tx.prepare_cached(
+                        "INSERT INTO mounts (job_id, volume, serial, at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (job_id) DO UPDATE SET volume = excluded.volume,
+                         serial = excluded.serial, at = excluded.at",
+                    )?
+                    .execute(params![
+                        job_id,
+                        known.volume,
+                        known.serial,
+                        at.as_millisecond()
+                    ])?;
+                }
             }
         }
         tx.commit()?;
@@ -528,6 +563,26 @@ impl Db {
         Ok(Pruned { rows, outputs })
     }
 
+    /// The volume each mount job mounted last.
+    pub fn mounts(&self) -> Result<HashMap<String, Known>, HistoryError> {
+        let read = || -> rusqlite::Result<HashMap<String, Known>> {
+            let mut all = self
+                .conn
+                .prepare("SELECT job_id, volume, serial FROM mounts")?;
+            all.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    Known {
+                        volume: r.get(1)?,
+                        serial: r.get(2)?,
+                    },
+                ))
+            })?
+            .collect()
+        };
+        read().map_err(|e| self.fail(e))
+    }
+
     /// Every row, oldest first.
     pub fn rows(&self) -> Result<Vec<Row>, HistoryError> {
         let read = || -> rusqlite::Result<Vec<Row>> {
@@ -564,7 +619,8 @@ impl Record {
             Self::Started { at, .. }
             | Self::Ended { at, .. }
             | Self::Whole { at, .. }
-            | Self::Settled { at, .. } => *at,
+            | Self::Settled { at, .. }
+            | Self::Mounted { at, .. } => *at,
         }
     }
 }
@@ -769,6 +825,62 @@ mod tests {
         let again = open(dir.path(), at(1));
         assert_eq!(again.was, SCHEMA);
         assert!(again.db.rows().expect("reads").is_empty());
+    }
+
+    #[test]
+    fn a_version_1_database_is_upgraded_and_keeps_its_rows() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        {
+            let conn = Connection::open(dir.path().join(FILE_NAME)).expect("opens");
+            conn.execute_batch(STEPS[0]).expect("version 1");
+            conn.execute_batch(
+                "INSERT INTO runs (run_id, job_id, job_name, kind, trigger, attempt, started_at)
+                 VALUES (1, 'j-1', 'Job j-1', 'script', 'manual', 1, 1000);
+                 PRAGMA user_version = 1;",
+            )
+            .expect("a row");
+        }
+        let opened = open(dir.path(), at(0));
+        assert_eq!(opened.was, 1);
+        assert_eq!(opened.db.rows().expect("reads").len(), 1);
+        assert!(opened.db.mounts().expect("reads").is_empty());
+        drop(opened);
+        assert_eq!(open(dir.path(), at(1)).was, SCHEMA);
+    }
+
+    #[test]
+    fn a_mount_is_remembered_per_job_and_replaced_by_the_next() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mounted = |job: &str, volume: &str, serial| Record::Mounted {
+            job_id: job.into(),
+            known: Known {
+                volume: volume.into(),
+                serial,
+            },
+            at: at(10),
+        };
+        {
+            let mut db = open(dir.path(), at(0)).db;
+            db.store(
+                &[
+                    mounted("m-work", r"D:\vaults\work.hc", 7),
+                    mounted("m-home", r"D:\vaults\home.hc", u32::MAX),
+                    mounted("m-work", r"D:\vaults\work2.hc", 8),
+                ],
+                90,
+            )
+            .expect("writes");
+        }
+        let begun = Db::begin(dir.path(), &[], at(20)).expect("begins");
+        assert_eq!(begun.mounts.len(), 2);
+        assert_eq!(
+            begun.mounts["m-work"],
+            Known {
+                volume: r"D:\vaults\work2.hc".into(),
+                serial: 8
+            }
+        );
+        assert_eq!(begun.mounts["m-home"].serial, u32::MAX);
     }
 
     #[test]

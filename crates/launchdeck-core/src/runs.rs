@@ -71,6 +71,11 @@ pub enum RunOutcome {
     Skipped {
         reason: String,
     },
+    /// It couldn't start for a reason that isn't a failure: the vault is
+    /// locked. Like a blocked dependency, it is not retried.
+    Blocked {
+        reason: String,
+    },
     /// The user or a shutdown ended it.
     Cancelled,
     /// A guard stopped it.
@@ -128,6 +133,7 @@ impl RunOutcome {
             Self::Warning { .. } => Ended::Warning,
             Self::Failure { .. } => Ended::Failure,
             Self::Skipped { .. } => Ended::Skipped,
+            Self::Blocked { .. } => Ended::Blocked,
             Self::Cancelled => Ended::Cancelled,
             Self::Stopped { .. } => Ended::Stopped,
         }
@@ -833,6 +839,9 @@ mod tests {
             },
             RunOutcome::Stopped {
                 reason: "a guard".into(),
+            },
+            RunOutcome::Blocked {
+                reason: "the vault is locked".into(),
             },
             RunOutcome::Cancelled,
         ] {

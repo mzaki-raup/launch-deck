@@ -54,6 +54,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **`grep -c` the markers after any re-run.** Make each patch step idempotent and test for a marker that exists only after that step; re-running a half-applied patch has duplicated whole functions.
 
 ## Windows Environment and Build
+- **A system DLL's file version isn't the Windows version.** `kernel32.dll` on Windows 11 build 26100 reports `6.2.26100.x`; don't assert a major of 10 in a test of version reading.
 - **PowerShell doesn't wait for a GUI-subsystem exe.** `.\LaunchDeck.exe --self-test` returns the prompt at once, the exe's lines arrive after it, and back-to-back runs interleave; `$LASTEXITCODE` isn't set either. Pipe it (`| Out-Host`) to wait, or use `Start-Process -Wait -PassThru` for the exit code, as the CI scripts do.
 - **Paging file exhaustion.** `cargo test --workspace` can fail with "the paging file is too small" (os error 1455), then "found invalid metadata files" on every later run. Delete `target/debug` and use `-j 4`.
 - **`LNK1140: limit exceeded for program database`.** Usually a full disk or an oversized PDB, not code. Check free space first; delete `target/debug/incremental`. Don't set `CARGO_PROFILE_DEV_DEBUG=0` on the command line — it changes every fingerprint and rebuilds everything.
@@ -120,6 +121,11 @@ an entry here once a spike or a bug actually shows the symptom.
 
 ## Secure Mounts and Network Shares
 - **NULL is not an empty string for `WNetAddConnection2W`.** `""` as user and password is an explicit empty credential and gets `ERROR_ACCESS_DENIED`; a null pointer makes Windows apply the saved credential. PowerShell sends `""` for `$null` to a .NET `string` parameter (use `[NullString]::Value`), which is how spike 3 first got a false "saved credentials don't work". In Rust, pass a null `PCWSTR` (FEAT-0008).
+- **VeraCrypt's exit code alone says little.** Installed 1.25.9: mounting a container that is already mounted elsewhere exits 0 and mounts nothing; a taken letter, a wrong password and a missing file all exit 1; `/d T` with nothing at T: exits 1 but `/d` with nothing mounted at all exits 0; a portable copy always exits 0. Judge by what the letter holds before and after (`QueryDosDeviceW` gives `\Device\VeraCryptVolumeT`), and use the code only to tell "refused" from "did nothing" (FEAT-0026).
+- **VeraCrypt's uninstall entry has an empty `InstallLocation`.** Take the folder from `UninstallString` instead. Its version string is `1.25` for 1.25.9; the numeric `VS_FIXEDFILEINFO` has all of it.
+- **A wrong password takes VeraCrypt about 7.5 s to refuse, a missing password 0.1 s.** A test that means "the wrong key doesn't open it" must give a wrong key; with none it passes for the wrong reason.
+- **`cmd /c type \\.\pipe\x` opens the pipe twice** and fails with "All pipe instances are busy" on a one-instance pipe. `sort < pipe`, `more < pipe` and `findstr "^" < pipe` open it once. VeraCrypt opens a `/k` pipe once.
+- **PowerShell turns `$null` into `""` for `FindWindowW`'s title too**, so the window isn't found; `[NullString]::Value` again.
 - **Never pass a user name with a NULL password to make Windows "use the saved one".** It uses the session's default password instead, and the server records a failed logon for that account (FEAT-0008).
 - Nothing recorded yet.
 

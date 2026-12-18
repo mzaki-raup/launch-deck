@@ -180,7 +180,7 @@ fn machine_guid() -> Result<String, DpapiError> {
     Ok(String::from_utf16_lossy(&buf[..chars]))
 }
 
-fn user_sid() -> Result<String, DpapiError> {
+pub(crate) fn user_sid() -> Result<String, DpapiError> {
     let err = |e: windows::core::Error| DpapiError::Identity(e.message());
     let mut token = HANDLE::default();
     // SAFETY: opening this process's own token for query.

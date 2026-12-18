@@ -54,7 +54,7 @@ Last updated: 2026-12-13
 | Runner and retry policy | Completed | FEAT-0024: the pool, retries, the dependency gate and `after` triggers; in the agent a failing script was retried 3 times, blocked its dependant and set off its `after` job. FEAT-0036: the tray's **Run Job** menu starts a manual run, tried once and never retried; checked by the owner in dark and light and at 150 % |
 | Run history | Completed | FEAT-0025: every attempt is a row in `state\launchdeck.db`, written by the `history` thread; in the agent, rows for success, retries, skipped and blocked runs, a killed run recorded as failed, catch-up after being off, a newer database refused and a damaged one set aside |
 | Vault and unlock window | In-Progress |FEAT-0017, FEAT-0019, FEAT-0020 |
-| Mount jobs (VeraCrypt, shares) | Pending |FEAT-0026, FEAT-0027, FEAT-0015 |
+| Mount jobs (VeraCrypt, shares) | In-Progress | FEAT-0026: VeraCrypt mounts built and tested against installed 1.25.9 with test containers; in the agent a password container and a keyfile container mounted with no prompt, were recognised after a restart and were dismounted on Exit. Not seen at startup (FEAT-0029) or in portable mode (can't be on this PC). Shares: FEAT-0027, FEAT-0015 |
 | Script macros and runtimes | In-Progress | FEAT-0022: the child-process helper is built and tested (Job Object, timeout, captured output) and `--self-test` runs `cmd /c echo` through it; no script job runs in the agent yet. FEAT-0028 Pending |
 | Startup sequence, journal, Start with Windows | Pending |FEAT-0029 |
 | Supervisor and safe mode | Pending |FEAT-0030 |

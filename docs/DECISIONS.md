@@ -744,6 +744,22 @@ in, and changes nothing for the volumes they don't touch.
 
 ---
 
+**As built (FEAT-0026, 2026-12-18).** The pipe is `launchdeck_platform_win::keypipe`:
+a random 128-bit name, `PIPE_ACCESS_OUTBOUND` with
+`FILE_FLAG_FIRST_PIPE_INSTANCE`, one instance, remote clients rejected, a DACL
+of the current user only. A short-lived thread, `keyfile-pipe`, serves it: it
+exists only while that VeraCrypt runs, writes the key once to the process id
+the child helper reported before the child ran, disconnects any other client
+and counts it, and ends. VeraCrypt 1.25.9 mounted from it in the tests and in
+the running agent. A portable VeraCrypt restarts itself elevated under another
+process id, so a keyfile kept in the vault is refused there. `/p` goes through
+`ChildSpec::secret_args`, a `SecretString` the helper appends to the command
+line, logged only as `/p ***`. **Not protected on the way:** `std::process::Command`
+keeps a plain copy of the argument and builds the command line as a second,
+and neither is wiped when freed (ROADMAP question 49, open). A container's
+PIM comes from the vault too and is on the command line as `/pim <n>`, under
+the same exception as `/p`; it is logged as `/pim ***`.
+
 ## ADR-025 · Spike 3: a NULL-credential connection picks up the saved credential
 
 **Status:** Accepted (owner, 2026-12-15; FEAT-0008); confirms ADR-006 without changing it · **Milestone:** M0 (spike 3), M1 · **Amends:** ADR-006

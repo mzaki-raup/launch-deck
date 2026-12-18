@@ -8,6 +8,7 @@
 //! top, so they can be tested without a window.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -17,6 +18,8 @@ use launchdeck_platform_win::tray::{Ui, UiWaker, VaultMenu};
 use launchdeck_platform_win::vault_window::{self, VaultWindow, VaultWindowEvent, VaultWindowKind};
 use launchdeck_vault::{Backoff, Credential, KdfParams, RecoveryKey, Vault, VaultError};
 use secrecy::{ExposeSecret, SecretString};
+
+use crate::vault_desk::{self, Answer, ContainerSecrets, Refused, Situation, VaultDesk};
 
 /// What the agent does about the vault when it starts (Q22).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +141,13 @@ pub struct VaultUi {
     lock_gen: u64,
     done_tx: Sender<(u64, Done)>,
     done_rx: Receiver<(u64, Done)>,
+    /// Where runs wait for an entry (docs/specs/mounts.md §4.3).
+    desk: Arc<VaultDesk>,
+    /// [`VaultUi::ready`] has run: what to do at start is decided.
+    started: bool,
+    /// The unlock window was closed since the vault was last unlocked, so
+    /// no run opens it again.
+    declined: bool,
 }
 
 impl VaultUi {
@@ -172,6 +182,59 @@ impl VaultUi {
             lock_gen: 0,
             done_tx,
             done_rx,
+            desk: Arc::new(VaultDesk::default()),
+            started: false,
+            declined: false,
+        }
+    }
+
+    pub fn desk(&self) -> Arc<VaultDesk> {
+        Arc::clone(&self.desk)
+    }
+
+    /// Answers the runs that wait for a vault entry, after every event:
+    /// gives the entry, starts an unlock for it, or says the vault is locked
+    /// (question 47).
+    pub fn serve_desk(&mut self, ui: &Ui) {
+        for request in self.desk.waiting() {
+            let now = Situation {
+                state: self.state,
+                in_progress: !self.started || self.working || self.window.is_some(),
+                declined: self.declined,
+                session_locked: self.session_locked,
+            };
+            let reply = match vault_desk::answer(now, request.waited) {
+                Answer::Give => self
+                    .vault
+                    .as_ref()
+                    .and_then(|v| v.entry(&request.entry))
+                    .ok_or(Refused::NoEntry)
+                    .and_then(|e| ContainerSecrets::of(e).ok_or(Refused::NotAContainer)),
+                Answer::NoVault => Err(Refused::NoVault),
+                Answer::Locked => Err(Refused::Locked),
+                Answer::Wait => {
+                    self.desk.keep_waiting(request.ticket);
+                    continue;
+                }
+                Answer::Unlock => {
+                    tracing::info!(
+                        target: "vault",
+                        "a job needs the vault entry '{}' and the vault is locked",
+                        request.entry
+                    );
+                    if self.settings.unlock == UnlockMode::ThisPc && self.saved_on_this_pc() {
+                        self.unlock_on_this_pc(ui);
+                    } else {
+                        self.open_window(ui);
+                    }
+                    if self.working || self.window.is_some() {
+                        self.desk.keep_waiting(request.ticket);
+                        continue;
+                    }
+                    Err(Refused::Locked)
+                }
+            };
+            self.desk.reply(request.ticket, reply);
         }
     }
 
@@ -195,6 +258,8 @@ impl VaultUi {
 
     /// The tray's window exists: decide what to do about the vault (Q22).
     pub fn ready(&mut self, ui: &Ui) {
+        self.started = true;
+        self.desk.set_waker(ui.waker());
         self.set_state(self.state, ui);
         let action = at_start(
             self.state != VaultState::Missing,
@@ -335,7 +400,11 @@ impl VaultUi {
     /// What the user did in a vault window.
     pub fn window_event(&mut self, event: VaultWindowEvent, ui: &Ui) {
         match event {
-            VaultWindowEvent::Cancelled => self.window = None,
+            VaultWindowEvent::Cancelled => {
+                self.window = None;
+                // Closed without unlocking: runs aren't to open it again.
+                self.declined = matches!(self.state, VaultState::Locked { .. });
+            }
             VaultWindowEvent::RecoveryKeyDone => {
                 tracing::info!(target: "vault", "the recovery key was shown and confirmed written down");
             }
@@ -543,6 +612,7 @@ impl VaultUi {
 
     fn unlocked(&mut self, vault: Vault, ui: &Ui) {
         self.backoff.succeeded();
+        self.declined = false;
         self.vault = Some(vault);
         self.set_state(VaultState::Unlocked, ui);
         if let Some(w) = self.window.take() {
