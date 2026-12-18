@@ -111,6 +111,7 @@ M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until t
 | **Input thread** | Only while recording or playing an input macro: owns the low-level mouse hook (`WH_MOUSE_LL`), which needs its own message loop, and the `SendInput` playback. Exits when idle. |
 | **IPC thread** | Named-pipe server for the settings process, `--run`, `--dismount-all` and the supervisor heartbeat. |
 | **Log thread** | Writes log lines from a bounded channel (§13). |
+| **History thread** | Owns `state\launchdeck.db`: writes run records from a bounded channel, everything waiting in one transaction (ADR-033). Asleep unless a run starts or ends. |
 | **Vault worker** | Only while an unlock or a vault create runs (about 0.5 s): the KDF, DPAPI and the save, off the UI thread; the result comes back over a bounded channel and a wake-up message (ADR-031). |
 
 **Data flow.** A trigger fires → the scheduler checks conditions and dependencies → it queues a run on the runner pool → the runner executes the job kind and reports a `RunOutcome` → the scheduler writes the run record, schedules a retry if the outcome is a retryable failure, and releases dependants. The UI thread hears about outcomes only through one `PostMessage(WM_APP_EVENT)` per batch.
@@ -171,7 +172,7 @@ From the idea, made explicit. "Retry only three times" is read as **three retrie
 
 ### 4.5 Runs and outcomes
 
-A run record: `run_id`, `job_id`, `trigger`, `attempt` (1–6), `started_at`, `ended_at`, `outcome`, `summary` (for sync: files copied, updated, deleted, versioned, skipped, bytes; for scripts: exit code), and `error` (category + message).
+A run record: `run_id`, `job_id`, `trigger`, `attempt` (1–6), `started_at`, `ended_at`, `outcome`, `summary` (for sync: files copied, updated, deleted, versioned, skipped, bytes; for scripts: exit code), and `error` (the message; no job kind reports a category). Each attempt is its own row ([docs/specs/history.md](specs/history.md)).
 
 Outcomes: `success` · `warning` (finished, with skipped items) · `failure` · `skipped` (condition false) · `blocked` (dependency) · `cancelled` (user or shutdown) · `stopped` (a guard stopped it: mass deletion, missing target marker).
 
@@ -507,6 +508,9 @@ digest = "on_start_and_daily"  # off | on_start | daily | on_start_and_daily
 digest_time = "09:00"
 on_each_failure = false
 
+[history]
+keep_days = 90                 # run history rows; 1 to 3650
+
 [recovery]
 max_restarts = 3
 crash_window = "2m"
@@ -635,7 +639,7 @@ An event's category is its `tracing` target (`info!(target: "scheduler", …)`);
 
 ### 13.2 Run history
 
-Every run (§4.5) is a row in `state\launchdeck.db`, kept 90 days (configurable). The History page and the digest both read from it — logs are for diagnosis, history is the record.
+Every attempt of every run (§4.5) is a row in `state\launchdeck.db`, kept 90 days (`[history] keep_days`); the output of a run that succeeded is emptied after 7 days. The rows, the database's versions and what happens to a damaged one are pinned in [docs/specs/history.md](specs/history.md). The History page and the digest both read from it — logs are for diagnosis, history is the record.
 
 ### 13.3 The daily error digest
 

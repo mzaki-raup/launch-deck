@@ -29,7 +29,7 @@ ADR-020 by ADR-023. ADR-004, ADR-008 and ADR-014 carry dated amendments from
 the owner's answers and the spikes.
 ADR-029 (M1's dependencies) was accepted by the owner on 2026-12-15.
 ADR-030 (vault format 1 and its KDF) was accepted by the owner on 2026-12-16.
-ADR-031 (the vault worker thread) and ADR-032 (the dark theme from documented calls) were accepted by the owner on 2026-12-16.
+ADR-031 (the vault worker thread) and ADR-032 (the dark theme from documented calls) were accepted by the owner on 2026-12-16. ADR-033 (the history thread) was accepted on 2026-12-18.
 
 ---
 
@@ -1138,3 +1138,25 @@ frame and shadow stay Windows' own. A Windows update can't break it. The
 menu is measured at the tray window's DPI, so on a second monitor with
 another scale it may be sized for the first.
 
+---
+
+## ADR-033 · The history thread
+
+**Status:** Accepted (owner, 2026-12-18; question 44, FEAT-0025) · **Milestone:** M1
+
+**Context.** Every attempt of every run is a row in `state\launchdeck.db`
+(ADR-007, `docs/specs/history.md`). Writing it on the scheduler thread would
+make a schedule wait for the disk, and the data folder may be on a USB stick.
+The rules ask for an ADR for every thread change.
+
+**Decision.** One named thread, `history`, owns the database connection for
+the agent's whole life. Records reach it over a bounded crossbeam channel
+(1,024); it writes everything that is waiting in one transaction and then
+blocks on the channel again, so it never wakes with nothing to record. A full
+channel makes the sender wait; a record is never dropped. Retention runs on
+the same thread, with a record, at most once in 24 hours. A panic on it ends
+the agent, like any thread.
+
+**Consequences.** One more thread, asleep unless a run starts or ends. DESIGN
+§3's thread table lists it. When the sync state
+tables arrive (M2), whether they share this connection is decided then.
