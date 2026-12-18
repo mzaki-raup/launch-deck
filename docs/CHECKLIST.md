@@ -51,7 +51,7 @@ Last updated: 2026-12-13
 |---|---|---|
 | Job model, `jobs.toml`, dependency graph | Completed |FEAT-0018 |
 | Scheduler, conditions, catch-up | In-Progress | FEAT-0023: schedules, the scheduler thread, conditions and catch-up after a sleep are built and tested; in the agent, jobs due every minute fired on the minute. Nothing runs until FEAT-0024, and catch-up after the PC was off waits for FEAT-0025 |
-| Runner and retry policy | In-Progress | FEAT-0024: the pool, retries, the dependency gate and `after` triggers are built and tested; in the agent a failing script was retried 3 times, blocked its dependant and set off its `after` job. No manual run can be started in the app until FEAT-0036 |
+| Runner and retry policy | Completed | FEAT-0024: the pool, retries, the dependency gate and `after` triggers; in the agent a failing script was retried 3 times, blocked its dependant and set off its `after` job. FEAT-0036: the tray's **Run Job** menu starts a manual run, tried once and never retried; checked by the owner in dark and light and at 150 % |
 | Run history | Pending |FEAT-0025 |
 | Vault and unlock window | In-Progress |FEAT-0017, FEAT-0019, FEAT-0020 |
 | Mount jobs (VeraCrypt, shares) | Pending |FEAT-0026, FEAT-0027, FEAT-0015 |
