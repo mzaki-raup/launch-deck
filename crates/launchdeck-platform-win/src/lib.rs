@@ -10,6 +10,8 @@ mod console;
 #[cfg(windows)]
 pub mod dpapi;
 #[cfg(windows)]
+pub mod elevated;
+#[cfg(windows)]
 mod instance;
 #[cfg(windows)]
 pub mod keypipe;

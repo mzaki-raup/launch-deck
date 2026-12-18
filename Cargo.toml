@@ -5,6 +5,7 @@ members = [
     "crates/launchdeck-core",
     "crates/launchdeck-platform-win",
     "crates/launchdeck-log",
+    "crates/launchdeck-macro",
     "crates/launchdeck-vault",
 ]
 

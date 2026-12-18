@@ -43,10 +43,11 @@ pub enum Category {
     Perf,
     Vault,
     Mount,
+    Macro,
 }
 
 impl Category {
-    pub const ALL: [Category; 7] = [
+    pub const ALL: [Category; 8] = [
         Category::Activity,
         Category::Error,
         Category::Scheduler,
@@ -54,6 +55,7 @@ impl Category {
         Category::Perf,
         Category::Vault,
         Category::Mount,
+        Category::Macro,
     ];
 
     /// The name used as a `tracing` target and as the file stem.
@@ -66,6 +68,7 @@ impl Category {
             Category::Perf => "perf",
             Category::Vault => "vault",
             Category::Mount => "mount",
+            Category::Macro => "macro",
         }
     }
 
@@ -97,7 +100,7 @@ impl Category {
 pub struct LogConfig {
     pub logs_dir: PathBuf,
     pub redactor: Redactor,
-    levels: [LevelFilter; 7],
+    levels: [LevelFilter; 8],
     /// Rotate a category's file when it would pass this size (2 MB).
     pub max_file_bytes: u64,
     /// Files per category, the live one included (5).
@@ -215,7 +218,7 @@ pub fn start(config: LogConfig) -> std::io::Result<(Dispatch, LogHandle)> {
 
 struct CategoryLayer {
     tx: Sender<Msg>,
-    levels: [LevelFilter; 7],
+    levels: [LevelFilter; 8],
     dropped: Arc<AtomicU64>,
 }
 

@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **Script jobs run every runtime** (FEAT-0028): batch files, Windows PowerShell, PowerShell 7, Python, Node.js, Java (`.java` and `.jar`), cargo projects and scripts, executables and custom interpreters, beside the inline `cmd` command. An interpreter is looked for in the job, then `LaunchDeckData\runtimes\`, then `PATH`; a missing one is reported when Launch Deck starts and fails the run once, without retries
+- A script gets vault values through `secret_env`; whatever it prints of them is kept as `***` in the run history and the log. A locked vault is asked for once, and the run is `blocked` if it stays locked (FEAT-0028, question 53)
+- **`detach = true`** on a script job starts a program and leaves it running after the run, Exit or a crash (FEAT-0028, question 26, ADR-034)
+- **Run as admin** for a script job, through Windows' own prompt every time. It can't be combined with `env` or `secret_env`, its output isn't captured, and a program still running at its timeout is reported and left running (FEAT-0028, question 54)
+- New log file `macro.log`: each script's start, exit code and time, timeouts, and its output line by line (FEAT-0028)
 - **Network share jobs** (FEAT-0027): a `mount` job with `target = "share"` connects a share, at a drive letter if the job has one, with the credential Windows has saved for the server; Launch Deck sends no user name or password and maps nothing persistently. A share already connected is success; `action = "dismount"` disconnects, never by force
 - A server that is off is reported after 2 s and retried, instead of holding a run for 42 s; a rejected credential or account is reported once and not retried (FEAT-0027)
 - Exit disconnects the shares Launch Deck connected, after the VeraCrypt volumes, and leaves the ones you connected yourself (FEAT-0027, question 50)

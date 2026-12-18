@@ -20,6 +20,7 @@ crossbeam-channel = "0.5"
 jiff = "1.1"
 launchdeck-core = { path = "../../crates/launchdeck-core" }
 launchdeck-log = { path = "../../crates/launchdeck-log" }
+launchdeck-macro = { path = "../../crates/launchdeck-macro" }
 launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
 launchdeck-vault = { path = "../../crates/launchdeck-vault" }
 secrecy = "0.10"

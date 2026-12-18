@@ -3,7 +3,8 @@
 //!
 //!     cargo run -p launchdeck --example make_test_vault -- <data-dir> [--remember]
 //!
-//! It makes `<data-dir>\vault\vault.ldv` with two container entries, and
+//! It makes `<data-dir>\vault\vault.ldv` with two container entries and a
+//! generic secret, and
 //! never replaces a vault that is there. Everything in it is a
 //! `test-password-…` fixture, written below; use it only with test
 //! containers.
@@ -12,6 +13,7 @@
 //! |---|---|
 //! | `test-container` | the password `test-password-app-check-container` |
 //! | `test-keyfile-container` | no password and a keyfile of 64 bytes: `test-password-keyfile-` repeated |
+//! | `test-secret` | a `generic_secret` with the value `test-password-app-check-secret`, for a script's `secret_env` |
 //!
 //! The master password is `test-password-app-check-master`. With
 //! `--remember`, this PC's saved key is written too, so the agent unlocks
@@ -70,6 +72,15 @@ fn main() {
             None,
         ),
         container("test-keyfile-container", None, Some(key)),
+        Entry {
+            id: "test-secret".into(),
+            created: String::new(),
+            changed: String::new(),
+            notes: None,
+            kind: EntryKind::GenericSecret {
+                value: SecretString::from("test-password-app-check-secret"),
+            },
+        },
     ] {
         vault.put(entry).expect("an entry");
     }

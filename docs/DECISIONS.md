@@ -1182,3 +1182,36 @@ the agent, like any thread.
 **Consequences.** One more thread, asleep unless a run starts or ends. DESIGN
 §3's thread table lists it. When the sync state
 tables arrive (M2), whether they share this connection is decided then.
+
+---
+
+## ADR-034 · A detached script is the one child outside a Job Object
+
+**Status:** Accepted (owner, 2026-12-18; ROADMAP question 26) · **Milestone:** M1 · **Item:** FEAT-0028
+
+**Context.** Every child runs in a Job Object that is ended when the script
+exits, so a program a script leaves running (`start notepad`, a launcher
+batch file) is stopped with it (FEAT-0022). Starting an app and leaving it
+open is an obvious use of a script macro.
+
+**Decision.** A `macro.script` job may say `detach = true`. Its program is
+started by `launchdeck_platform_win::child::start_detached`: through the
+same helper module and the same one-at-a-time lock, but assigned to no Job
+Object, with no pipes, no timeout and nobody waiting. The run is `success`
+once Windows has started it. Everything else still runs in a job that dies
+with the agent.
+
+**Consequences.**
+- A detached program outlives the run, Exit and a crash of the agent. That
+  is the point, and it is the only child that does.
+- Its output and exit code are never seen, so `timeout`, `success_codes`,
+  `final_codes` and `run_as_admin` are refused beside `detach`.
+- The rule "every child runs in a Job Object with kill-on-close" now reads
+  "every child Launch Deck waits for".
+- If the agent itself is ever placed in a Job Object (the supervisor,
+  FEAT-0030), a detached child would be in that one; to settle there.
+
+**Rejected.** Keeping each run's job open until the agent exits: left-over
+programs would still die with the agent, and their output pipes would have
+to be abandoned.
+

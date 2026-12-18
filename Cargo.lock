@@ -337,6 +337,7 @@ dependencies = [
  "jiff",
  "launchdeck-core",
  "launchdeck-log",
+ "launchdeck-macro",
  "launchdeck-platform-win",
  "launchdeck-vault",
  "secrecy",
@@ -367,6 +368,15 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "launchdeck-macro"
+version = "0.0.0"
+dependencies = [
+ "launchdeck-core",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

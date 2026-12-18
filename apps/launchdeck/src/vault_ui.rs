@@ -19,7 +19,7 @@ use launchdeck_platform_win::vault_window::{self, VaultWindow, VaultWindowEvent,
 use launchdeck_vault::{Backoff, Credential, KdfParams, RecoveryKey, Vault, VaultError};
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::vault_desk::{self, Answer, ContainerSecrets, Refused, Situation, VaultDesk};
+use crate::vault_desk::{self, Answer, Given, Refused, Situation, VaultDesk};
 
 /// What the agent does about the vault when it starts (Q22).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,7 +209,7 @@ impl VaultUi {
                     .as_ref()
                     .and_then(|v| v.entry(&request.entry))
                     .ok_or(Refused::NoEntry)
-                    .and_then(|e| ContainerSecrets::of(e).ok_or(Refused::NotAContainer)),
+                    .and_then(|e| Given::of(e, request.want)),
                 Answer::NoVault => Err(Refused::NoVault),
                 Answer::Locked => Err(Refused::Locked),
                 Answer::Wait => {

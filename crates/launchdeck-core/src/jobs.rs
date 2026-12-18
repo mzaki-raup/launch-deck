@@ -175,6 +175,8 @@ pub struct ScriptJob {
     pub interpreter: Option<String>,
     pub template: Option<String>,
     pub run_as_admin: bool,
+    /// Started outside the run and left running (question 26).
+    pub detach: bool,
 }
 
 impl Job {
@@ -296,6 +298,7 @@ struct RawJob {
     interpreter: S<String>,
     template: S<String>,
     run_as_admin: S<bool>,
+    detach: S<bool>,
 }
 
 #[derive(Deserialize)]
@@ -676,7 +679,7 @@ fn only(
     Ok(())
 }
 
-fn kind_fields(job: &RawJob) -> [(&'static str, Option<Range<usize>>); 24] {
+fn kind_fields(job: &RawJob) -> [(&'static str, Option<Range<usize>>); 25] {
     [
         ("target", span(&job.target)),
         ("action", span(&job.action)),
@@ -702,6 +705,7 @@ fn kind_fields(job: &RawJob) -> [(&'static str, Option<Range<usize>>); 24] {
         ("interpreter", span(&job.interpreter)),
         ("template", span(&job.template)),
         ("run_as_admin", span(&job.run_as_admin)),
+        ("detach", span(&job.detach)),
     ]
 }
 
@@ -814,6 +818,7 @@ fn check_script(at: &At, job: &RawJob) -> Result<Work, JobsError> {
             "interpreter",
             "template",
             "run_as_admin",
+            "detach",
         ],
     )?;
     let Some(runtime) = &job.runtime else {
@@ -863,6 +868,43 @@ fn check_script(at: &At, job: &RawJob) -> Result<Work, JobsError> {
             format!("job '{id}': template only goes with the custom runtime"),
         ));
     }
+    let on = |flag: &S<bool>| flag.as_ref().is_some_and(|f| *f.get_ref());
+    if on(&job.run_as_admin) {
+        // Windows starts an elevated program with the agent's environment
+        // as it is, and a vault value never goes on a command line.
+        for (name, s) in [
+            ("env", span(&job.env)),
+            ("secret_env", span(&job.secret_env)),
+        ] {
+            if let Some(s) = s {
+                return Err(at.error(
+                    s,
+                    format!(
+                        "job '{id}': {name} can't be given to a script that runs as admin; remove {name} or run_as_admin"
+                    ),
+                ));
+            }
+        }
+    }
+    if on(&job.detach) {
+        // Nothing waits for a detached program.
+        for (name, s) in [
+            (
+                "run_as_admin",
+                span(&job.run_as_admin).filter(|_| on(&job.run_as_admin)),
+            ),
+            ("timeout", span(&job.timeout)),
+            ("success_codes", span(&job.success_codes)),
+            ("final_codes", span(&job.final_codes)),
+        ] {
+            if let Some(s) = s {
+                return Err(at.error(
+                    s,
+                    format!("job '{id}': {name} doesn't go with detach = true"),
+                ));
+            }
+        }
+    }
     check_path(at, id, "script", &job.script)?;
     check_path(at, id, "working_dir", &job.working_dir)?;
     check_path(at, id, "interpreter", &job.interpreter)?;
@@ -886,6 +928,7 @@ fn check_script(at: &At, job: &RawJob) -> Result<Work, JobsError> {
         interpreter: value(&job.interpreter),
         template: value(&job.template),
         run_as_admin: value(&job.run_as_admin).unwrap_or(false),
+        detach: value(&job.detach).unwrap_or(false),
     }))
 }
 
@@ -1006,6 +1049,56 @@ conditions = { on_ac_power = true, idle_for = "5m" }
 retry = { delay = "30s" }
 triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any" }]
 "#;
+
+    #[test]
+    fn admin_takes_no_environment_and_detach_takes_no_waiting() {
+        let script = |extra: &str| {
+            format!(
+                "[[job]]\nid = \"j\"\nname = \"J\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\n{extra}\n"
+            )
+        };
+        for (extra, says) in [
+            (
+                "run_as_admin = true\nenv = { A = \"1\" }",
+                "env can't be given to a script that runs as admin",
+            ),
+            (
+                "run_as_admin = true\nsecret_env = { A = \"token\" }",
+                "secret_env can't be given",
+            ),
+            (
+                "detach = true\nrun_as_admin = true",
+                "run_as_admin doesn't go with detach = true",
+            ),
+            (
+                "detach = true\ntimeout = \"5m\"",
+                "timeout doesn't go with detach = true",
+            ),
+            (
+                "detach = true\nsuccess_codes = [0, 1]",
+                "success_codes doesn't go with detach",
+            ),
+            (
+                "detach = true\nfinal_codes = [2]",
+                "final_codes doesn't go with detach",
+            ),
+        ] {
+            let (_, _, m) = err(&script(extra));
+            assert!(m.contains(says), "{extra}: {m}");
+        }
+        // Each alone, and the two that are merely off, load.
+        for extra in [
+            "run_as_admin = true",
+            "run_as_admin = false\nenv = { A = \"1\" }",
+            "detach = true\nenv = { A = \"1\" }\nsecret_env = { B = \"token\" }\nrun_as_admin = false",
+        ] {
+            let jobs = parse(&script(extra), "jobs.toml").expect(extra).jobs;
+            let Work::Script(s) = &jobs[0].work else {
+                panic!("a script")
+            };
+            assert_eq!(s.detach, extra.starts_with("detach"));
+        }
+    }
 
     #[test]
     fn a_mount_a_share_and_a_script_load() {

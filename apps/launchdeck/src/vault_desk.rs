@@ -41,6 +41,33 @@ impl ContainerSecrets {
     }
 }
 
+/// Which kind of entry a run asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Container,
+    /// A `generic_secret`, for a script's environment.
+    Secret,
+}
+
+/// What a run is given. No `Debug`: every part is secret.
+pub enum Given {
+    Container(ContainerSecrets),
+    Secret(SecretString),
+}
+
+impl Given {
+    /// The entry as `want` asks for it, or that it is of the other kind.
+    pub fn of(entry: &Entry, want: Want) -> Result<Self, Refused> {
+        match (want, &entry.kind) {
+            (Want::Container, _) => ContainerSecrets::of(entry)
+                .map(Self::Container)
+                .ok_or(Refused::NotAContainer),
+            (Want::Secret, EntryKind::GenericSecret { value }) => Ok(Self::Secret(value.clone())),
+            (Want::Secret, _) => Err(Refused::NotASecret),
+        }
+    }
+}
+
 /// Why a run didn't get its entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -49,6 +76,7 @@ pub enum Refused {
     NoVault,
     NoEntry,
     NotAContainer,
+    NotASecret,
     /// Launch Deck is exiting.
     Closed,
 }
@@ -103,14 +131,16 @@ pub fn answer(now: Situation, waited: bool) -> Answer {
 pub struct Waiting {
     pub ticket: u64,
     pub entry: String,
+    pub want: Want,
     pub waited: bool,
 }
 
 struct Request {
     ticket: u64,
     entry: String,
+    want: Want,
     waited: bool,
-    reply: Option<Result<ContainerSecrets, Refused>>,
+    reply: Option<Result<Given, Refused>>,
 }
 
 #[derive(Default)]
@@ -136,6 +166,22 @@ impl VaultDesk {
     /// From a runner: the container entry `entry`. Waits for the UI thread,
     /// and through an unlock if one is under way or allowed.
     pub fn container(&self, entry: &str) -> Result<ContainerSecrets, Refused> {
+        match self.ask(entry, Want::Container)? {
+            Given::Container(secrets) => Ok(secrets),
+            Given::Secret(_) => Err(Refused::NotAContainer),
+        }
+    }
+
+    /// From a runner: the value of the `generic_secret` entry `entry`, for
+    /// a script's environment. Waits like [`VaultDesk::container`].
+    pub fn secret(&self, entry: &str) -> Result<SecretString, Refused> {
+        match self.ask(entry, Want::Secret)? {
+            Given::Secret(value) => Ok(value),
+            Given::Container(_) => Err(Refused::NotASecret),
+        }
+    }
+
+    fn ask(&self, entry: &str, want: Want) -> Result<Given, Refused> {
         let mut inner = self.lock();
         if inner.closed {
             return Err(Refused::Closed);
@@ -145,6 +191,7 @@ impl VaultDesk {
         inner.requests.push(Request {
             ticket,
             entry: entry.to_string(),
+            want,
             waited: false,
             reply: None,
         });
@@ -186,12 +233,13 @@ impl VaultDesk {
             .map(|r| Waiting {
                 ticket: r.ticket,
                 entry: r.entry.clone(),
+                want: r.want,
                 waited: r.waited,
             })
             .collect()
     }
 
-    pub fn reply(&self, ticket: u64, reply: Result<ContainerSecrets, Refused>) {
+    pub fn reply(&self, ticket: u64, reply: Result<Given, Refused>) {
         let mut inner = self.lock();
         if let Some(request) = inner.requests.iter_mut().find(|r| r.ticket == ticket) {
             request.reply = Some(reply);
@@ -218,6 +266,8 @@ impl VaultDesk {
 mod tests {
     use std::sync::Arc;
     use std::time::Duration;
+
+    use secrecy::ExposeSecret;
 
     use super::*;
 
@@ -329,7 +379,7 @@ mod tests {
             Err(Refused::NoEntry)
         ));
         assert!(!first.is_finished());
-        desk.reply(ticket("work"), Ok(secrets()));
+        desk.reply(ticket("work"), Ok(Given::Container(secrets())));
         let Ok(got) = first.join().expect("joins") else {
             panic!("the entry wasn't given");
         };
@@ -353,5 +403,32 @@ mod tests {
         ));
         assert!(matches!(desk.container("work"), Err(Refused::Closed)));
         assert!(desk.waiting().is_empty());
+    }
+
+    #[test]
+    fn a_script_gets_a_generic_secret_and_not_a_container() {
+        let desk = Arc::new(VaultDesk::default());
+        let asker = {
+            let desk = Arc::clone(&desk);
+            std::thread::spawn(move || desk.secret("api-token"))
+        };
+        let waiting = loop {
+            if let Some(waiting) = desk.waiting().pop() {
+                break waiting;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(
+            (waiting.entry.as_str(), waiting.want),
+            ("api-token", Want::Secret)
+        );
+        desk.reply(
+            waiting.ticket,
+            Ok(Given::Secret(SecretString::from("test-password-token"))),
+        );
+        let Ok(value) = asker.join().expect("joins") else {
+            panic!("the value wasn't given");
+        };
+        assert_eq!(value.expose_secret(), "test-password-token");
     }
 }

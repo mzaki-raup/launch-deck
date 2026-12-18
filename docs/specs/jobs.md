@@ -110,7 +110,8 @@ an error at that field's line.
 | `final_codes` | array of integers | `[]` | Failures with these codes are not retried (DESIGN §4.4) |
 | `interpreter` | path | found by lookup | Overrides the lookup (DESIGN §9.1, Q9); required for `custom` |
 | `template` | string | none | `custom` only: `{interpreter} {args} {file}` |
-| `run_as_admin` | bool | `false` | Through `runas`, with a UAC prompt every time |
+| `run_as_admin` | bool | `false` | Through `runas`, with a UAC prompt every time. Not with `env` or `secret_env` ([scripts.md §4.6](scripts.md)) |
+| `detach` | bool | `false` | Starts the program and leaves it running. Not with `timeout`, `success_codes`, `final_codes` or `run_as_admin` ([scripts.md §4.7](scripts.md)) |
 
 ### 4.5 Values
 

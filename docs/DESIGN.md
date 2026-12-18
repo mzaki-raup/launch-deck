@@ -394,8 +394,8 @@ CRDT and OT (PROPOSAL §4), cloud APIs, Volume Shadow Copy, ACL/ownership copyin
 | Runtime | Files / command | Interpreter found by |
 |---|---|---|
 | cmd | inline command | `%ComSpec%` |
-| Batch | `.bat`, `.cmd` | `%ComSpec% /c` |
-| PowerShell 5.1 | `.ps1` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` (Bypass for this process only, stated in the UI) |
+| Batch | `.bat`, `.cmd` | the file itself; Windows runs it with `cmd.exe`, and an argument is escaped so it can't run as a command |
+| PowerShell 5.1 | `.ps1` | `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File` (Bypass for this process only, stated in the UI) |
 | PowerShell 7 | `.ps1` | `pwsh.exe` on `PATH` or set path |
 | Python | `.py`, `.pyw` | `py.exe` launcher, then `python.exe` on `PATH`, or set path / portable runtime |
 | Node.js | `.js`, `.mjs`, `.cjs` | `node.exe` |
@@ -408,12 +408,15 @@ CRDT and OT (PROPOSAL §4), cloud APIs, Volume Shadow Copy, ACL/ownership copyin
 - Each run: working folder, arguments, environment additions (including vault `generic_secret`s by name, §6.3), window mode (`hidden` = `CREATE_NO_WINDOW`, the default; `visible`; `minimized`), timeout (default 10 min, `0` = none), and success exit codes (default `[0]`).
 - Every child is assigned to a **Job Object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so a timeout, a cancel or an agent crash kills the whole process tree.
   - One helper starts every child (`launchdeck_platform_win::child::run`, FEAT-0022); a test fails on a `Command::new` anywhere else. The child starts suspended, joins the job, and only then runs, so nothing it starts is outside the job.
-  - The job is ended when the child exits, so a program the script left running is stopped with it (open question 26 asks whether that should change). Those programs hold the output pipes, and a run would otherwise not end until they did.
+  - The job is ended when the child exits, so a program the script left running is stopped with it. Those programs hold the output pipes, and a run would otherwise not end until they did.
+  - **✔ Decided (Q26, ADR-034):** a job with `detach = true` is the one exception. Its program is started in no Job Object and left running: no output, no timeout, no exit code, and it outlives the agent.
   - Children start one at a time: pipe handles are inheritable while a child is being created, and two starts at once would hand each child the other's pipes.
   - An error from the helper names the program only, never an argument or the environment.
   - A run can be cancelled: the helper waits on a cancel event beside the process and stops the tree when it is set. Exit sets it, so the agent never waits for a script's timeout (FEAT-0024).
 - stdout and stderr are captured (UTF-8, falling back to the OEM code page, which console programs write by default; the agent has no console to ask), each read on its own thread and kept as the run's last 64 KiB in the history, and written line by line to the `macro` log category.
-- Optional **run as admin** per job: launched through `ShellExecuteExW` with `runas`, which shows a UAC prompt every time. Output capture is not available for elevated runs, and the UI says so.
+- Optional **run as admin** per job: launched through `ShellExecuteExW` with `runas`, which shows a UAC prompt every time. Launch Deck stays unelevated, so an elevated run has no output capture, takes no `env` or `secret_env` (refused in `jobs.toml`, Q54), is in no Job Object, and can't be stopped: at its timeout the run is recorded as failed and the program is left running. The UI says so.
+- A value from the vault given to a script is replaced by `***` wherever its output is kept (the history and `macro.log`). A locked vault is handled as for a mount (Q53).
+- The details are in [specs/scripts.md](specs/scripts.md).
 
 ### 9.2 Input macros
 

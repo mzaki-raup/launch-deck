@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-use windows::Win32::Globalization::{CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+use windows::Win32::Globalization::{
+    CP_ACP, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, WideCharToMultiByte,
+};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -32,7 +34,8 @@ use windows::Win32::System::Threading::{
     SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE;
-use windows::core::PCWSTR;
+use windows::core::{PCSTR, PCWSTR};
+use zeroize::Zeroizing;
 
 /// How much of stdout and of stderr a run keeps: the last 64 KiB (DESIGN §9.1).
 pub const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -76,6 +79,13 @@ pub struct ChildSpec {
 /// Cancels every child that was given it, now and from now on. One per
 /// agent is enough for Exit.
 pub struct Cancel(HANDLE);
+
+impl Cancel {
+    /// The event, for a wait beside a process handle.
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.0
+    }
+}
 
 // SAFETY: an event handle may be set and waited on from any thread, and it
 // is closed only when the last owner drops it.
@@ -169,6 +179,54 @@ pub enum ChildError {
     Wait { program: String, reason: String },
 }
 
+/// The program, its arguments, folder, environment additions and window,
+/// as both ways of starting a child need them.
+fn command(spec: &ChildSpec) -> Command {
+    let mut command = Command::new(&spec.program);
+    command.args(&spec.args);
+    for secret in &spec.secret_args {
+        command.arg(secret.expose_secret());
+    }
+    if let Some(raw) = &spec.raw_args {
+        command.raw_arg(raw);
+    }
+    if let Some(dir) = &spec.working_dir {
+        command.current_dir(dir);
+    }
+    command.envs(spec.env.iter().map(|(k, v)| (k, v)));
+    for (name, value) in &spec.secret_env {
+        command.env(name, value.expose_secret());
+    }
+    if spec.window == WindowMode::Minimized {
+        command.show_window(SW_SHOWMINNOACTIVE.0 as u16);
+    }
+    command
+}
+
+/// Starts a program and leaves it running: the one child that is in no Job
+/// Object, for a job that says `detach = true` (ROADMAP question 26,
+/// ADR-034). Nothing waits for it, nothing it writes is read, no timeout
+/// applies, and it outlives the agent. Returns its process id.
+pub fn start_detached(spec: &ChildSpec) -> Result<u32, ChildError> {
+    let window = match spec.window {
+        WindowMode::Hidden => CREATE_NO_WINDOW,
+        WindowMode::Visible | WindowMode::Minimized => CREATE_NEW_CONSOLE,
+    };
+    let mut command = command(spec);
+    command.creation_flags(window.0);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _one_at_a_time = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    let child = command.spawn().map_err(|source| ChildError::Start {
+        program: spec.program.display().to_string(),
+        source,
+    })?;
+    // Dropping the handles leaves the process alone.
+    Ok(child.id())
+}
+
 /// Pipe handles are inheritable from the moment the standard library makes
 /// them until the child exists. Two threads starting children at once would
 /// hand each child the other's pipes, and a run's output would then stay open
@@ -235,25 +293,8 @@ pub fn run(spec: &ChildSpec) -> Result<ChildOutput, ChildError> {
         WindowMode::Visible | WindowMode::Minimized => CREATE_NEW_CONSOLE,
     };
     let mut child = {
-        let mut command = Command::new(&spec.program);
-        command.args(&spec.args);
-        for secret in &spec.secret_args {
-            command.arg(secret.expose_secret());
-        }
-        if let Some(raw) = &spec.raw_args {
-            command.raw_arg(raw);
-        }
-        if let Some(dir) = &spec.working_dir {
-            command.current_dir(dir);
-        }
-        command.envs(spec.env.iter().map(|(k, v)| (k, v)));
-        for (name, value) in &spec.secret_env {
-            command.env(name, value.expose_secret());
-        }
+        let mut command = command(spec);
         command.creation_flags((CREATE_SUSPENDED | window).0);
-        if spec.window == WindowMode::Minimized {
-            command.show_window(SW_SHOWMINNOACTIVE.0 as u16);
-        }
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -413,6 +454,38 @@ fn from_oem(bytes: &[u8]) -> String {
     };
     let written = usize::try_from(written).unwrap_or(0).min(wide.len());
     String::from_utf16_lossy(&wide[..written])
+}
+
+/// How else `value` can read in captured output: a child that prints it in
+/// the ANSI or the OEM code page writes other bytes than UTF-8, and
+/// [`to_text`] then decodes them to other characters (`ä` printed by Python
+/// into a pipe comes back as `õ`). Whoever masks a value in output masks
+/// these too. Empty for a value that is all ASCII.
+pub fn as_printed(value: &SecretString) -> Vec<SecretString> {
+    let text = value.expose_secret();
+    if text.is_ascii() {
+        return Vec::new();
+    }
+    let wide: Zeroizing<Vec<u16>> = Zeroizing::new(text.encode_utf16().collect());
+    let mut forms = Vec::new();
+    for page in [CP_ACP, CP_OEMCP] {
+        // SAFETY: the input is a valid slice; no output buffer asks for the length.
+        let len = unsafe { WideCharToMultiByte(page, 0, &wide, None, PCSTR::null(), None) };
+        let len = usize::try_from(len).unwrap_or(0);
+        if len == 0 {
+            continue;
+        }
+        let mut bytes = Zeroizing::new(vec![0u8; len]);
+        // SAFETY: both slices are valid, and `bytes` has the length just asked for.
+        let written =
+            unsafe { WideCharToMultiByte(page, 0, &wide, Some(&mut bytes), PCSTR::null(), None) };
+        let written = usize::try_from(written).unwrap_or(0).min(bytes.len());
+        let shown = SecretString::from(to_text(&bytes[..written], false));
+        if shown.expose_secret() != text {
+            forms.push(shown);
+        }
+    }
+    forms
 }
 
 #[cfg(test)]
@@ -628,5 +701,43 @@ mod tests {
     fn a_cut_through_a_utf8_character_is_not_taken_for_another_encoding() {
         let whole = "é tail".as_bytes();
         assert_eq!(to_text(&whole[1..], true), " tail");
+    }
+
+    #[test]
+    fn a_detached_program_outlives_the_call_and_is_in_no_job() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let marker = dir.path().join("still-here.txt");
+        let mut spec = ChildSpec::new(std::env::var_os("ComSpec").expect("ComSpec"));
+        // Waits two seconds on its own, then writes the marker.
+        spec.raw_args = Some(
+            format!(
+                "/d /s /c \"ping -n 3 127.0.0.1 >nul & echo %LD_TEST%> \"{}\"\"",
+                marker.display()
+            )
+            .into(),
+        );
+        spec.env = vec![("LD_TEST".into(), "detached".into())];
+        let pid = start_detached(&spec).expect("starts");
+        assert!(pid > 0);
+        // The call doesn't wait for it: it is still at its two seconds.
+        assert!(!marker.exists());
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !marker.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let text = std::fs::read_to_string(&marker).expect("it ran on after the call");
+        assert_eq!(text.trim(), "detached");
+    }
+
+    #[test]
+    fn a_value_is_also_known_as_a_code_page_would_show_it() {
+        assert!(as_printed(&SecretString::from("test-password-plain")).is_empty());
+        let value = "test-p\u{e4}ssw\u{f6}rt";
+        for form in as_printed(&SecretString::from(value)) {
+            // Only the readings that differ are given, and never an empty one.
+            assert!(form.expose_secret() != value);
+            assert!(!form.expose_secret().is_empty());
+            assert!(form.expose_secret().starts_with("test-p"));
+        }
     }
 }

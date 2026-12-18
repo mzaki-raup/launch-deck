@@ -1,7 +1,9 @@
-//! Every child process goes through `launchdeck_platform_win::child::run`,
-//! which puts it in a Job Object (DESIGN §9.1). A bare `Command::new`
-//! anywhere else in the app's or a crate's `src` would start a process that
-//! outlives a timeout, a cancel or the agent.
+//! Every child process goes through `launchdeck_platform_win::child`: `run`
+//! puts it in a Job Object (DESIGN §9.1), and `start_detached` is the one
+//! start outside a job (ADR-034). A bare `Command::new` anywhere else in the
+//! app's or a crate's `src` would start a process that outlives a timeout, a
+//! cancel or the agent. (A run as admin is started by Windows, not by a
+//! `Command`: `launchdeck_platform_win::elevated`.)
 
 use std::path::{Path, PathBuf};
 

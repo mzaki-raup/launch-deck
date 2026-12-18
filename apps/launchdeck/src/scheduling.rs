@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crossbeam_channel::TrySendError;
 use jiff::Timestamp;
@@ -14,7 +15,7 @@ use launchdeck_core::conditions::{self, Probe};
 use launchdeck_core::config::RetrySettings;
 use launchdeck_core::duration;
 use launchdeck_core::history::{Attempt, End, History, Record, Recorder};
-use launchdeck_core::jobs::{Job, Jobs, Runtime, ScriptJob, Trigger, Window, Work};
+use launchdeck_core::jobs::{Job, Jobs, ScriptJob, Trigger, Window, Work};
 use launchdeck_core::mount::Known;
 use launchdeck_core::paths::TokenValues;
 use launchdeck_core::runner::{self, Pool};
@@ -23,14 +24,17 @@ use launchdeck_core::runs::{
 };
 use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, SystemClock};
 use launchdeck_log::Redactor;
+use launchdeck_macro::Lookup;
 use launchdeck_platform_win::child::{
-    self, Cancel, ChildEnd, ChildError, ChildOutput, ChildSpec, WindowMode,
+    self, Cancel, Captured, ChildEnd, ChildError, ChildOutput, ChildSpec, WindowMode,
 };
+use launchdeck_platform_win::elevated::{self, Elevated, ElevatedEnd};
 use launchdeck_platform_win::system;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::mounts::Mounts;
 use crate::shares::Shares;
-use crate::vault_desk::VaultDesk;
+use crate::vault_desk::{Refused, VaultDesk};
 
 /// The scheduler and the runner pool. Dropping it cancels what is running
 /// and stops both.
@@ -127,8 +131,11 @@ impl Scheduling {
         let scheduler =
             Scheduler::start_since(&jobs, Arc::new(SystemClock), delays, &since, on_event)?;
         let cancel = Cancel::new()?;
+        let lookup = Lookup::from_env(data_root);
+        warn_about_interpreters(&jobs, &tokens, data_root, &lookup);
         let data_root = data_root.display().to_string();
         let runner = Runner {
+            lookup,
             jobs,
             mounts: Mounts {
                 desk: Arc::clone(&desk),
@@ -256,6 +263,8 @@ struct Runner {
     redactor: Redactor,
     mounts: Mounts,
     shares: Arc<Shares>,
+    /// Where interpreters are looked for.
+    lookup: Lookup,
 }
 
 impl Runner {
@@ -343,49 +352,72 @@ impl Runner {
         }
     }
 
-    /// Runs an inline `cmd` command. The other runtimes, vault values in the
-    /// environment and "run as admin" come with FEAT-0028.
+    /// Runs a script job (docs/specs/scripts.md): finds its program, gets
+    /// its vault values, and starts it through the child-process helper.
     fn run_script(&self, job_id: &str, script: &ScriptJob) -> (RunOutcome, Option<String>) {
-        let (Runtime::Cmd, Some(command)) = (script.runtime, &script.command) else {
-            return (
-                not_retried(
-                    "this version runs only the cmd runtime; the others come with FEAT-0028".into(),
-                ),
-                None,
-            );
+        let command = match launchdeck_macro::command(script, &self.lookup) {
+            Ok(command) => command,
+            Err(e) => {
+                return (
+                    RunOutcome::Failure {
+                        retryable: e.retryable(),
+                        error: e.to_string(),
+                    },
+                    None,
+                );
+            }
         };
-        if !script.secret_env.is_empty() || script.run_as_admin {
-            return (
-                not_retried(
-                    "this version can't give a script vault values or run it as admin yet (FEAT-0028)"
-                        .into(),
-                ),
-                None,
-            );
+        let name = command
+            .program
+            .file_name()
+            .unwrap_or(command.program.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        if script.run_as_admin {
+            return (self.run_elevated(job_id, script, &command, &name), None);
         }
-        let Some(comspec) = std::env::var_os("ComSpec") else {
-            return (
-                not_retried("%ComSpec% isn't set, so cmd.exe can't be found".into()),
-                None,
-            );
-        };
-        let mut spec = ChildSpec::new(comspec);
-        // `/s` with the whole command in quotes: cmd strips exactly that
-        // pair and leaves the command's own quotes alone. `/d`: no AutoRun.
-        spec.raw_args = Some(format!("/d /s /c \"{command}\"").into());
-        spec.working_dir = script.working_dir.as_ref().map(Into::into);
+        // The vault's values for its environment, and again for masking.
+        let mut secrets = Vec::with_capacity(script.secret_env.len());
+        for (variable, entry) in &script.secret_env {
+            match self.mounts.desk.secret(entry) {
+                Ok(value) => secrets.push((variable.into(), value)),
+                Err(refused) => return (secret_refused(entry, refused), None),
+            }
+        }
+        let values = masked_forms(secrets.iter().map(|(_, v)| v));
+
+        let mut spec = ChildSpec::new(command.program);
+        spec.args = command.args;
+        spec.raw_args = command.raw_args.map(Into::into);
+        spec.working_dir = command.working_dir;
         spec.env = script
             .env
             .iter()
             .map(|(name, value)| (name.into(), value.into()))
             .collect();
-        spec.window = match script.window {
-            Window::Hidden => WindowMode::Hidden,
-            Window::Visible => WindowMode::Visible,
-            Window::Minimized => WindowMode::Minimized,
-        };
+        spec.secret_env = secrets;
+        spec.window = window_mode(script.window);
+        if script.detach {
+            return match child::start_detached(&spec) {
+                Ok(pid) => {
+                    tracing::info!(
+                        target: "macro",
+                        "job '{job_id}': started {name} as process {pid} and left it running (detach)"
+                    );
+                    (
+                        RunOutcome::Success {
+                            summary: format!("started {name} and left it running"),
+                        },
+                        None,
+                    )
+                }
+                Err(e) => (not_retried(e.to_string()), None),
+            };
+        }
         spec.timeout = script.timeout;
         spec.cancel = Some(Arc::clone(&self.cancel));
+        tracing::info!(target: "macro", "job '{job_id}': starting {name}");
+        let started = Instant::now();
         let out = match child::run(&spec) {
             Ok(out) => out,
             // The helper's errors name the program only (DESIGN §9.1).
@@ -400,16 +432,27 @@ impl Runner {
                 );
             }
         };
+        let took = started.elapsed().as_millis();
         let outcome = match out.end {
-            ChildEnd::Exited(code) => exit_outcome(script, code),
-            ChildEnd::TimedOut => RunOutcome::Failure {
-                // Question 37: a hang is often a network or a lock.
-                retryable: true,
-                error: format!(
-                    "it was stopped after its timeout of {}",
-                    script.timeout.map(duration::show).unwrap_or_default()
-                ),
-            },
+            ChildEnd::Exited(code) => {
+                tracing::info!(
+                    target: "macro",
+                    "job '{job_id}': {name} exited with code {code} after {took} ms"
+                );
+                exit_outcome(script, code)
+            }
+            ChildEnd::TimedOut => {
+                let timeout = script.timeout.map(duration::show).unwrap_or_default();
+                tracing::warn!(
+                    target: "macro",
+                    "job '{job_id}': {name} was stopped after its timeout of {timeout}"
+                );
+                RunOutcome::Failure {
+                    // Question 37: a hang is often a network or a lock.
+                    retryable: true,
+                    error: format!("it was stopped after its timeout of {timeout}"),
+                }
+            }
             ChildEnd::Cancelled => {
                 // Exit: the scheduler has stopped and won't log it.
                 tracing::warn!(
@@ -419,7 +462,176 @@ impl Runner {
                 RunOutcome::Cancelled
             }
         };
-        (outcome, output_text(&out))
+        // A script may print what it was given: no vault value is kept.
+        let output = output_text(&out, &values);
+        for line in output.iter().flat_map(|text| text.lines()) {
+            tracing::info!(target: "macro", "job '{job_id}': | {line}");
+        }
+        (outcome, output)
+    }
+
+    /// "Run as admin" (§4.6): Windows' `runas`, with its UAC prompt. No
+    /// output, and Launch Deck can't stop what it started.
+    fn run_elevated(
+        &self,
+        job_id: &str,
+        script: &ScriptJob,
+        command: &launchdeck_macro::Command,
+        name: &str,
+    ) -> RunOutcome {
+        let parameters = match &command.raw_args {
+            Some(raw) => raw.clone(),
+            // Windows hands a batch file's line to cmd as it is, whatever
+            // runtime the job names: an `exe` job may point at a `.cmd`.
+            None if is_batch(&command.program)
+                && command
+                    .args
+                    .iter()
+                    .any(|a| launchdeck_macro::unsafe_for_cmd(&a.to_string_lossy())) =>
+            {
+                return not_retried(
+                    "an argument holds a character cmd.exe reads as a command (one of \" & | < > ^ % !), which a batch file run as admin can't be given safely. Remove it, or call the batch file from a PowerShell script.".into(),
+                );
+            }
+            None => launchdeck_macro::command_line(&command.args),
+        };
+        tracing::info!(
+            target: "macro",
+            "job '{job_id}': asking Windows to start {name} as admin (a UAC prompt)"
+        );
+        let started = Instant::now();
+        let end = elevated::run(&Elevated {
+            program: &command.program,
+            parameters: &parameters,
+            working_dir: command.working_dir.as_deref(),
+            window: window_mode(script.window),
+            timeout: script.timeout,
+            cancel: Some(&self.cancel),
+        });
+        let took = started.elapsed().as_millis();
+        match end {
+            Ok(ElevatedEnd::Exited(code)) => {
+                tracing::info!(
+                    target: "macro",
+                    "job '{job_id}': {name} (as admin) exited with code {code} after {took} ms"
+                );
+                exit_outcome(script, code)
+            }
+            Ok(ElevatedEnd::Declined) => {
+                tracing::warn!(target: "macro", "job '{job_id}': the UAC prompt was declined");
+                not_retried("the UAC prompt was declined, so the script didn't run".into())
+            }
+            Ok(ElevatedEnd::StillRunning) => {
+                let timeout = script.timeout.map(duration::show).unwrap_or_default();
+                tracing::error!(
+                    target: "macro",
+                    "job '{job_id}': {name} (as admin) is still running after its timeout of {timeout} and can't be stopped from here"
+                );
+                // Not retried: a retry would start a second one beside it.
+                not_retried(format!(
+                    "it was still running after its timeout of {timeout}. Launch Deck can't stop a program that runs as admin, so it was left running; end it in Task Manager if it hangs."
+                ))
+            }
+            Ok(ElevatedEnd::Cancelled) => {
+                tracing::warn!(
+                    target: "scheduler",
+                    "job '{job_id}': the run was cancelled: Launch Deck is exiting. What runs as admin was left running."
+                );
+                RunOutcome::Cancelled
+            }
+            Err(e @ ChildError::Start { .. }) => not_retried(e.to_string()),
+            Err(e) => RunOutcome::Failure {
+                retryable: true,
+                error: e.to_string(),
+            },
+        }
+    }
+}
+
+/// At start: says which enabled script jobs have no interpreter now, so
+/// it isn't first heard of when the job is due. The run looks again.
+fn warn_about_interpreters(jobs: &Jobs, tokens: &TokenValues, data_root: &Path, lookup: &Lookup) {
+    let root = data_root.display().to_string();
+    for job in jobs.jobs.iter().filter(|j| j.enabled) {
+        let job = job.expanded(tokens, &root);
+        if let Work::Script(script) = &job.work
+            && let Err(e) = launchdeck_macro::interpreter(script, lookup)
+        {
+            tracing::warn!(target: "macro", "job '{}' can't run as things are: {e}", job.id);
+        }
+    }
+}
+
+/// Whether Windows runs `program` with `cmd.exe`.
+fn is_batch(program: &Path) -> bool {
+    program
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+fn window_mode(window: Window) -> WindowMode {
+    match window {
+        Window::Hidden => WindowMode::Hidden,
+        Window::Visible => WindowMode::Visible,
+        Window::Minimized => WindowMode::Minimized,
+    }
+}
+
+/// Every way a run's vault values can read in its captured output: as they
+/// are, and as a code page shows them. Longest first, so that a value that
+/// starts with another is replaced whole.
+fn masked_forms<'a>(values: impl Iterator<Item = &'a SecretString>) -> Vec<SecretString> {
+    let mut forms = Vec::new();
+    for value in values {
+        if value.expose_secret().is_empty() {
+            continue;
+        }
+        forms.extend(child::as_printed(value));
+        forms.push(value.clone());
+    }
+    forms.sort_by_key(|f| std::cmp::Reverse(f.expose_secret().len()));
+    forms
+}
+
+/// One stream's text with every vault value the script was given replaced
+/// by `***`. Where the start was cut, the cut may have gone through a
+/// value, so the end of one at the very start goes too.
+fn mask(stream: &Captured, forms: &[SecretString]) -> String {
+    let mut text = stream.text.clone();
+    for form in forms {
+        text = text.replace(form.expose_secret(), "***");
+    }
+    if stream.truncated {
+        let cut = forms
+            .iter()
+            .flat_map(|form| {
+                let form = form.expose_secret();
+                form.char_indices().skip(1).map(move |(at, _)| &form[at..])
+            })
+            .filter(|end| text.starts_with(end))
+            .map(str::len)
+            .max();
+        if let Some(cut) = cut {
+            text.replace_range(..cut, "***");
+        }
+    }
+    text
+}
+
+/// A script's vault value couldn't be had (§4.5, as for a mount).
+fn secret_refused(entry: &str, refused: Refused) -> RunOutcome {
+    match refused {
+        Refused::Locked => RunOutcome::Blocked {
+            reason: "the vault is locked. Unlock it from the tray, then run the job again.".into(),
+        },
+        Refused::Closed => RunOutcome::Cancelled,
+        Refused::NoVault => not_retried(format!(
+            "the vault doesn't exist yet, so there is no value '{entry}' for this script."
+        )),
+        Refused::NoEntry => not_retried(format!("the vault has no entry '{entry}'.")),
+        Refused::NotASecret | Refused::NotAContainer => not_retried(format!(
+            "the vault entry '{entry}' isn't a generic_secret, so it has no value to give a script."
+        )),
     }
 }
 
@@ -433,8 +645,8 @@ fn kind(job: &Job) -> &'static str {
 }
 
 /// What a script wrote, for the history: stdout, then stderr under its own
-/// line. `None` when it wrote nothing.
-fn output_text(out: &ChildOutput) -> Option<String> {
+/// line, with no vault value in it. `None` when it wrote nothing.
+fn output_text(out: &ChildOutput, forms: &[SecretString]) -> Option<String> {
     const CUT: &str = "[the start of this output was not kept]\n";
     let mut text = String::new();
     for (stream, heading) in [(&out.stdout, ""), (&out.stderr, "--- stderr ---\n")] {
@@ -448,7 +660,7 @@ fn output_text(out: &ChildOutput) -> Option<String> {
         if stream.truncated {
             text.push_str(CUT);
         }
-        text.push_str(&stream.text);
+        text.push_str(&mask(stream, forms));
     }
     (!text.is_empty()).then_some(text)
 }
@@ -716,6 +928,8 @@ mod tests {
     use launchdeck_core::history::{Db, Row};
     use launchdeck_core::jobs;
 
+    use crate::vault_desk::{Given, Want};
+
     /// A runner with a run history of its own in a temporary folder.
     struct Fixture {
         runner: Runner,
@@ -761,6 +975,7 @@ mod tests {
             data_root: dir.clone(),
             cancel: Cancel::new().expect("an event"),
             shares: Arc::default(),
+            lookup: Lookup::from_env(state.path()),
             mounts: Mounts {
                 desk: Arc::new(VaultDesk::default()),
                 known: Mutex::new(HashMap::new()),
@@ -844,7 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn a_timeout_is_retried_and_what_isnt_built_is_not() {
+    fn a_timeout_is_retried() {
         assert!(matches!(
             cmd("ping -n 30 127.0.0.1", "timeout = \"1s\""),
             RunOutcome::Failure {
@@ -852,11 +1067,297 @@ mod tests {
                 ..
             }
         ));
-        let python = run(&runner("runtime = \"python\"\nscript = 'x.py'"));
-        assert!(
-            matches!(&python, RunOutcome::Failure { retryable: false, error } if error.contains("FEAT-0028")),
-            "{python:?}"
+    }
+
+    /// A runner whose job runs `name`, a file with `text` in the fixture's
+    /// folder, with `extra` after it.
+    fn script(runtime: &str, name: &str, text: &str, extra: &str) -> Fixture {
+        let mut fixture = runner(&format!("runtime = \"{runtime}\"\nscript = 'x'\n{extra}"));
+        let file = fixture.state.path().join(name);
+        std::fs::write(&file, text).expect("writes the script");
+        let Work::Script(script) = &mut fixture.runner.jobs.jobs[0].work else {
+            panic!("a script job");
+        };
+        script.script = Some(file.display().to_string());
+        fixture
+    }
+
+    fn output(fixture: Fixture) -> String {
+        let rows = fixture.rows();
+        rows[0].output.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_batch_file_gets_its_arguments_and_runs_in_its_own_folder() {
+        let fixture = script(
+            "batch",
+            "go.bat",
+            "@echo off\r\necho first=%~1 second=%~2\r\ncd\r\nexit /b 4\r\n",
+            "args = [\"one\", \"two words\"]\nsuccess_codes = [4]",
         );
+        let outcome = run(&fixture);
+        assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+        let output = output(fixture);
+        assert!(output.contains("first=one second=two words"), "{output}");
+        // Its folder, which the history shows as the data folder it is in.
+        assert!(
+            output.lines().any(|l| l.trim_end().ends_with("<data>")),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn a_batch_file_is_never_given_an_argument_cmd_would_run() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let marker = dir.path().join("injected.txt");
+        let fixture = script(
+            "batch",
+            "go.bat",
+            "@echo %1\r\n",
+            &format!("args = ['\" & echo x> \"{}\" & rem \"']", marker.display()),
+        );
+        let _ = run(&fixture);
+        assert!(!marker.exists(), "the argument ran as a command");
+    }
+
+    #[test]
+    fn windows_powershell_runs_a_script_with_arguments() {
+        let fixture = script(
+            "powershell",
+            "a.ps1",
+            "Write-Output \"got $($args[0])|$($args[1])\"\r\nexit 0\r\n",
+            "args = [\"one\", \"two words\"]",
+        );
+        let outcome = run(&fixture);
+        assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+        let output = output(fixture);
+        assert!(output.contains("got one|two words"), "{output}");
+    }
+
+    #[test]
+    fn a_missing_interpreter_isnt_retried_and_a_missing_script_is() {
+        let mut gone = script("python", "a.py", "", "");
+        let Work::Script(s) = &mut gone.runner.jobs.jobs[0].work else {
+            panic!("a script job");
+        };
+        s.interpreter = Some(r"C:\launchdeck-test-no-such-folder\python.exe".into());
+        let outcome = run(&gone);
+        assert!(
+            matches!(&outcome, RunOutcome::Failure { retryable: false, error } if error.contains("doesn't exist. Check interpreter in the job")),
+            "{outcome:?}"
+        );
+
+        let no_script = runner("runtime = \"powershell\"\nscript = 'launchdeck-test-no-such.ps1'");
+        let outcome = run(&no_script);
+        assert!(
+            matches!(&outcome, RunOutcome::Failure { retryable: true, error } if error.contains("launchdeck-test-no-such.ps1 doesn't exist")),
+            "{outcome:?}"
+        );
+    }
+
+    /// Runs the job while a thread plays the UI thread at the vault desk.
+    fn run_with_vault(
+        fixture: &Fixture,
+        reply: &(dyn Fn(&str) -> Result<Given, Refused> + Sync),
+    ) -> RunOutcome {
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let desk = &fixture.runner.mounts.desk;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    for waiting in desk.waiting() {
+                        assert_eq!(waiting.want, Want::Secret);
+                        desk.reply(waiting.ticket, reply(&waiting.entry));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            });
+            let outcome = run(fixture);
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            outcome
+        })
+    }
+
+    #[test]
+    fn a_vault_value_reaches_the_script_and_never_the_history() {
+        const VALUE: &str = "test-password-script-token";
+        let fixture = runner(
+            "runtime = \"cmd\"\ncommand = 'echo token is %LD_TOKEN% and plain is %LD_PLAIN%'\nenv = { LD_PLAIN = \"visible\" }\nsecret_env = { LD_TOKEN = \"api-token\" }",
+        );
+        let outcome = run_with_vault(&fixture, &|entry| {
+            assert_eq!(entry, "api-token");
+            Ok(Given::Secret(SecretString::from(VALUE)))
+        });
+        assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+        // The agent's own environment was not touched.
+        assert!(std::env::var_os("LD_TOKEN").is_none());
+        let output = output(fixture);
+        // It got the value (cmd would have printed the name otherwise).
+        // No output in the message: a failure would print the value.
+        assert!(
+            output.trim() == "token is *** and plain is visible",
+            "the value wasn't masked, or didn't arrive"
+        );
+    }
+
+    #[test]
+    fn a_locked_vault_blocks_a_script_that_needs_a_value() {
+        let fixture = runner(
+            "runtime = \"cmd\"\ncommand = 'exit 0'\nsecret_env = { LD_TOKEN = \"api-token\" }",
+        );
+        for (refused, says) in [
+            (Refused::NoEntry, "the vault has no entry 'api-token'"),
+            (Refused::NotASecret, "isn't a generic_secret"),
+            (Refused::NoVault, "the vault doesn't exist yet"),
+        ] {
+            let outcome = run_with_vault(&fixture, &move |_| Err(refused));
+            assert!(
+                matches!(&outcome, RunOutcome::Failure { retryable: false, error } if error.contains(says)),
+                "{outcome:?}"
+            );
+        }
+        let outcome = run_with_vault(&fixture, &|_| Err(Refused::Locked));
+        assert!(
+            matches!(&outcome, RunOutcome::Blocked { reason } if reason.starts_with("the vault is locked")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_detached_program_is_started_and_not_waited_for() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let marker = dir.path().join("ran.txt");
+        let mut fixture = runner("runtime = \"cmd\"\ncommand = 'exit 0'\ndetach = true");
+        let Work::Script(s) = &mut fixture.runner.jobs.jobs[0].work else {
+            panic!("a script job");
+        };
+        s.command = Some(format!(
+            "ping -n 3 127.0.0.1 >nul & echo done> \"{}\"",
+            marker.display()
+        ));
+        let outcome = run(&fixture);
+        // The run didn't wait: the program is still at its two seconds.
+        assert!(!marker.exists());
+        assert_eq!(
+            outcome,
+            RunOutcome::Success {
+                summary: "started cmd.exe and left it running".into()
+            }
+        );
+        // The run is over, and the runner gone; the program goes on.
+        drop(fixture);
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(marker.exists(), "it was stopped with the run");
+    }
+
+    #[test]
+    #[ignore = "needs Python, Node.js, Java and PowerShell 7 installed"]
+    fn the_runtimes_that_have_to_be_installed_each_run_a_script() {
+        for (runtime, name, text) in [
+            (
+                "python",
+                "a.py",
+                "import sys\nprint('python got', sys.argv[1])\n",
+            ),
+            (
+                "node",
+                "a.js",
+                "console.log('node got', process.argv[2]);\n",
+            ),
+            (
+                "pwsh",
+                "a.ps1",
+                "Write-Output \"pwsh got $($args[0]) on $($PSVersionTable.PSVersion.Major)\"\n",
+            ),
+            (
+                "java",
+                "A.java",
+                "public class A { public static void main(String[] a) { System.out.println(\"java got \" + a[0]); } }\n",
+            ),
+        ] {
+            let fixture = script(runtime, name, text, "args = [\"two words\"]");
+            let outcome = run(&fixture);
+            assert!(
+                matches!(outcome, RunOutcome::Success { .. }),
+                "{runtime}: {outcome:?}"
+            );
+            let output = output(fixture);
+            assert!(
+                output.contains(&format!("{runtime} got two words")),
+                "{runtime}: {output}"
+            );
+        }
+    }
+
+    fn captured(text: &str, truncated: bool) -> Captured {
+        Captured {
+            text: text.into(),
+            truncated,
+        }
+    }
+
+    #[test]
+    fn masking_takes_every_given_value_out() {
+        let values = [
+            SecretString::from("test-password-a"),
+            SecretString::from(""),
+            SecretString::from("b+c"),
+        ];
+        let forms = masked_forms(values.iter());
+        assert_eq!(
+            mask(
+                &captured("x test-password-a y b+c z test-password-a", false),
+                &forms
+            ),
+            "x *** y *** z ***"
+        );
+        assert_eq!(mask(&captured("nothing", false), &[]), "nothing");
+    }
+
+    #[test]
+    fn a_value_that_starts_with_another_is_masked_whole() {
+        let values = [
+            SecretString::from("test-password"),
+            SecretString::from("test-password-longer"),
+        ];
+        let forms = masked_forms(values.iter());
+        assert_eq!(
+            mask(
+                &captured("a test-password-longer b test-password c", false),
+                &forms
+            ),
+            "a *** b *** c"
+        );
+    }
+
+    #[test]
+    fn the_end_of_a_value_at_a_cut_start_is_masked_too() {
+        let values = [SecretString::from("test-password-token")];
+        let forms = masked_forms(values.iter());
+        // The kept 64 KiB began in the middle of the value.
+        assert_eq!(
+            mask(
+                &captured("word-token\nnext test-password-token", true),
+                &forms
+            ),
+            "***\nnext ***"
+        );
+        // Not cut: the same text is somebody else's words.
+        assert_eq!(
+            mask(&captured("word-token\n", false), &forms),
+            "word-token\n"
+        );
+    }
+
+    #[test]
+    fn a_batch_file_run_as_admin_is_known_by_its_extension() {
+        assert!(is_batch(Path::new(r"C:\t\go.CMD")));
+        assert!(is_batch(Path::new(r"C:\t\go.bat")));
+        assert!(!is_batch(Path::new(r"C:\t\go.exe")));
+        assert!(!is_batch(Path::new(r"C:\t\go")));
     }
 
     #[test]

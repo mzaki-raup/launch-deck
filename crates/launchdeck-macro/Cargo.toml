@@ -1,0 +1,16 @@
+[package]
+name = "launchdeck-macro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+launchdeck-core = { path = "../launchdeck-core" }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

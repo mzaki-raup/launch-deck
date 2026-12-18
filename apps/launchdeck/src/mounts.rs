@@ -165,7 +165,7 @@ impl Mounts {
             Err(Refused::NoEntry) => {
                 return failed(false, format!("the vault has no entry '{entry}'."));
             }
-            Err(Refused::NotAContainer) => {
+            Err(Refused::NotAContainer | Refused::NotASecret) => {
                 return failed(
                     false,
                     format!("the vault entry '{entry}' isn't a container entry."),
@@ -427,7 +427,7 @@ mod tests {
     use secrecy::{SecretSlice, SecretString};
 
     use super::*;
-    use crate::vault_desk::ContainerSecrets;
+    use crate::vault_desk::{ContainerSecrets, Given};
 
     const PASSWORD: &str = "test-password-mount-job";
 
@@ -524,7 +524,9 @@ mod tests {
                 while !done.load(Ordering::SeqCst) {
                     for waiting in mounts.desk.waiting() {
                         assert_eq!(waiting.entry, "the-entry");
-                        mounts.desk.reply(waiting.ticket, reply());
+                        mounts
+                            .desk
+                            .reply(waiting.ticket, reply().map(Given::Container));
                     }
                     std::thread::sleep(Duration::from_millis(5));
                 }
