@@ -5,6 +5,7 @@ pub mod conditions;
 pub mod config;
 pub mod data_dir;
 pub mod duration;
+pub mod history;
 pub mod jobs;
 pub mod paths;
 pub mod runner;

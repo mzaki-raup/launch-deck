@@ -41,6 +41,8 @@ pub struct Config {
     pub ui: UiSettings,
     #[serde(default)]
     pub retry: RetrySettings,
+    #[serde(default)]
+    pub history: HistorySettings,
 }
 
 impl Default for Config {
@@ -51,8 +53,30 @@ impl Default for Config {
             vault: VaultSettings::default(),
             ui: UiSettings::default(),
             retry: RetrySettings::default(),
+            history: HistorySettings::default(),
         }
     }
+}
+
+/// `[history]` (DESIGN §13.2; docs/specs/history.md §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySettings {
+    /// How long a run's row is kept: 1 to 3650.
+    #[serde(default = "default_history_days")]
+    pub keep_days: u32,
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            keep_days: default_history_days(),
+        }
+    }
+}
+
+fn default_history_days() -> u32 {
+    90
 }
 
 /// `[retry]` (DESIGN §4.4, §10.3): the delay between attempts, which a job
@@ -226,6 +250,15 @@ pub fn parse(text: &str, shown: &str) -> Result<Config, ConfigError> {
             found: config.format,
         });
     }
+    if !(1..=3650).contains(&config.history.keep_days) {
+        return Err(ConfigError::Invalid {
+            path: shown.to_string(),
+            message: format!(
+                "[history] keep_days is {}; it must be 1 to 3650",
+                config.history.keep_days
+            ),
+        });
+    }
     Ok(config)
 }
 
@@ -357,5 +390,20 @@ mod tests {
         let err = parse("[retry]\nscheduled_attempts = 5\n", "config.toml")
             .expect_err("the count isn't a setting");
         assert!(err.to_string().contains("scheduled_attempts"), "{err}");
+    }
+
+    #[test]
+    fn history_days_default_to_90_and_have_limits() {
+        assert_eq!(
+            parse("", "config.toml").expect("empty").history.keep_days,
+            90
+        );
+        let set = parse("[history]\nkeep_days = 30\n", "config.toml").expect("parses");
+        assert_eq!(set.history.keep_days, 30);
+        for bad in ["0", "3651"] {
+            let err = parse(&format!("[history]\nkeep_days = {bad}\n"), "config.toml")
+                .expect_err("out of range");
+            assert!(err.to_string().contains("1 to 3650"), "{err}");
+        }
     }
 }

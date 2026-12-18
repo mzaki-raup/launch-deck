@@ -3,6 +3,7 @@
 //! passes runs from one to the other and outcomes back, and logs what
 //! happens.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,14 +13,18 @@ use jiff::tz::TimeZone;
 use launchdeck_core::conditions::{self, Probe};
 use launchdeck_core::config::RetrySettings;
 use launchdeck_core::duration;
-use launchdeck_core::jobs::{Jobs, Runtime, ScriptJob, Trigger, Window, Work};
+use launchdeck_core::history::{Attempt, End, History, Record, Recorder};
+use launchdeck_core::jobs::{Job, Jobs, Runtime, ScriptJob, Trigger, Window, Work};
 use launchdeck_core::paths::TokenValues;
 use launchdeck_core::runner::{self, Pool};
 use launchdeck_core::runs::{
-    DependencyState, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest, TriggerKind,
+    DependencyState, Ended, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest, TriggerKind,
 };
 use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, SystemClock};
-use launchdeck_platform_win::child::{self, Cancel, ChildEnd, ChildError, ChildSpec, WindowMode};
+use launchdeck_log::Redactor;
+use launchdeck_platform_win::child::{
+    self, Cancel, ChildEnd, ChildError, ChildOutput, ChildSpec, WindowMode,
+};
 use launchdeck_platform_win::system;
 
 /// The scheduler and the runner pool. Dropping it cancels what is running
@@ -30,6 +35,16 @@ pub struct Scheduling {
     scheduler: Option<Scheduler>,
     pool: Option<Pool>,
     cancel: Arc<Cancel>,
+    // Dropped after both, so what they recorded last is written.
+    _history: History,
+}
+
+/// What the run history gives the job engine (docs/specs/history.md).
+pub struct HistoryPart {
+    pub history: History,
+    /// Since when each scheduled job's times count as missed.
+    pub since: HashMap<String, Timestamp>,
+    pub redactor: Redactor,
 }
 
 impl Scheduling {
@@ -38,7 +53,13 @@ impl Scheduling {
         tokens: TokenValues,
         data_root: &Path,
         retry: RetrySettings,
+        history: HistoryPart,
     ) -> std::io::Result<Self> {
+        let HistoryPart {
+            history,
+            since,
+            redactor,
+        } = history;
         match TimeZone::try_system() {
             Ok(tz) => tracing::info!(
                 target: "scheduler",
@@ -72,8 +93,15 @@ impl Scheduling {
             scheduled: retry.scheduled_delay,
             realtime: retry.realtime_delay,
         };
-        let scheduler = Scheduler::start(&jobs, Arc::new(SystemClock), delays, move |event| {
+        let names: HashMap<String, (String, &'static str)> = jobs
+            .jobs
+            .iter()
+            .map(|j| (j.id.clone(), (j.name.clone(), kind(j))))
+            .collect();
+        let recorder = history.recorder();
+        let on_event = move |event: Event| {
             log(&event);
+            record_event(&event, &names, &recorder);
             if let Event::Run(RunEvent::Start(request)) = event {
                 match start.try_send(request) {
                     Ok(()) | Err(TrySendError::Disconnected(_)) => {}
@@ -84,13 +112,17 @@ impl Scheduling {
                     ),
                 }
             }
-        })?;
+        };
+        let scheduler =
+            Scheduler::start_since(&jobs, Arc::new(SystemClock), delays, &since, on_event)?;
         let cancel = Cancel::new()?;
         let runner = Runner {
             jobs,
             tokens,
             data_root: data_root.display().to_string(),
             cancel: Arc::clone(&cancel),
+            history: history.recorder(),
+            redactor,
         };
         let outcomes = scheduler.sender();
         let pool = Pool::start(
@@ -108,6 +140,7 @@ impl Scheduling {
             scheduler: Some(scheduler),
             pool: Some(pool),
             cancel,
+            _history: history,
         })
     }
 
@@ -194,54 +227,125 @@ struct Runner {
     tokens: TokenValues,
     data_root: String,
     cancel: Arc<Cancel>,
+    history: Recorder,
+    /// For what goes into the history, as the log redacts its own lines.
+    redactor: Redactor,
 }
 
 impl Runner {
+    /// Runs one attempt and records it (docs/specs/history.md §4.1).
     fn run(&self, request: &RunRequest) -> RunOutcome {
-        let Some(job) = self.jobs.jobs.iter().find(|j| j.id == request.job_id) else {
-            return not_retried("the job is no longer in jobs.toml".into());
+        let found = self.jobs.jobs.iter().find(|j| j.id == request.job_id);
+        let attempt = Attempt {
+            job_id: request.job_id.clone(),
+            job_name: found.map_or_else(|| request.job_id.clone(), |j| j.name.clone()),
+            kind: found.map_or("script", kind),
+            trigger: request.trigger,
+            attempt: request.attempt,
         };
-        if self.cancel.is_cancelled() {
-            // Exit: what was still queued isn't started.
-            return RunOutcome::Cancelled;
-        }
-        let job = job.expanded(&self.tokens, &self.data_root);
-        // Checked here, on a runner: a reachability check can take seconds.
-        if let Some(reason) = conditions::first_unmet(&job.conditions, str::to_string, &Windows) {
-            return RunOutcome::Skipped { reason };
-        }
+        let job = match found.map(|job| self.ready(job)) {
+            Some(Ok(job)) => job,
+            not_run => {
+                let outcome = match not_run {
+                    Some(Err(outcome)) => outcome,
+                    _ => not_retried("the job is no longer in jobs.toml".into()),
+                };
+                self.history.record(Record::Whole {
+                    attempt,
+                    at: Timestamp::now(),
+                    end: self.end(&outcome, None),
+                });
+                return outcome;
+            }
+        };
+        self.history.record(Record::Started {
+            key: request.run,
+            attempt,
+            at: Timestamp::now(),
+        });
         tracing::info!(
             target: "scheduler",
             "job '{}' ({}): started ({}, attempt {})",
             job.id, job.name, request.trigger.name(), request.attempt
         );
-        match &job.work {
+        let (outcome, output) = match &job.work {
             Work::Script(script) => self.run_script(&job.id, script),
-            Work::VeraCrypt(_) => {
-                not_retried("this version can't run VeraCrypt mount jobs yet (FEAT-0026)".into())
+            Work::VeraCrypt(_) => (
+                not_retried("this version can't run VeraCrypt mount jobs yet (FEAT-0026)".into()),
+                None,
+            ),
+            Work::Share(_) => (
+                not_retried("this version can't run network share jobs yet (FEAT-0027)".into()),
+                None,
+            ),
+        };
+        self.history.record(Record::Ended {
+            key: request.run,
+            at: Timestamp::now(),
+            end: self.end(&outcome, output),
+        });
+        outcome
+    }
+
+    /// The job with its paths expanded, or why this attempt doesn't run.
+    fn ready(&self, job: &Job) -> Result<Job, RunOutcome> {
+        if self.cancel.is_cancelled() {
+            // Exit: what was still queued isn't started.
+            return Err(RunOutcome::Cancelled);
+        }
+        let job = job.expanded(&self.tokens, &self.data_root);
+        // Checked here, on a runner: a reachability check can take seconds.
+        match conditions::first_unmet(&job.conditions, str::to_string, &Windows) {
+            Some(reason) => Err(RunOutcome::Skipped { reason }),
+            None => Ok(job),
+        }
+    }
+
+    /// How the attempt ended, for the history: redacted like a log line.
+    fn end(&self, outcome: &RunOutcome, output: Option<String>) -> End {
+        let (summary, error) = match outcome {
+            RunOutcome::Success { summary } | RunOutcome::Warning { summary } => {
+                (Some(summary), None)
             }
-            Work::Share(_) => {
-                not_retried("this version can't run network share jobs yet (FEAT-0027)".into())
-            }
+            RunOutcome::Failure { error: why, .. }
+            | RunOutcome::Skipped { reason: why }
+            | RunOutcome::Stopped { reason: why } => (None, Some(why)),
+            RunOutcome::Cancelled => (None, None),
+        };
+        let redact = |text: &String| self.redactor.apply(text);
+        End {
+            outcome: outcome.ended(),
+            summary: summary.map(redact),
+            error: error.map(redact),
+            output: output.as_ref().map(redact),
         }
     }
 
     /// Runs an inline `cmd` command. The other runtimes, vault values in the
     /// environment and "run as admin" come with FEAT-0028.
-    fn run_script(&self, job_id: &str, script: &ScriptJob) -> RunOutcome {
+    fn run_script(&self, job_id: &str, script: &ScriptJob) -> (RunOutcome, Option<String>) {
         let (Runtime::Cmd, Some(command)) = (script.runtime, &script.command) else {
-            return not_retried(
-                "this version runs only the cmd runtime; the others come with FEAT-0028".into(),
+            return (
+                not_retried(
+                    "this version runs only the cmd runtime; the others come with FEAT-0028".into(),
+                ),
+                None,
             );
         };
         if !script.secret_env.is_empty() || script.run_as_admin {
-            return not_retried(
-                "this version can't give a script vault values or run it as admin yet (FEAT-0028)"
-                    .into(),
+            return (
+                not_retried(
+                    "this version can't give a script vault values or run it as admin yet (FEAT-0028)"
+                        .into(),
+                ),
+                None,
             );
         }
         let Some(comspec) = std::env::var_os("ComSpec") else {
-            return not_retried("%ComSpec% isn't set, so cmd.exe can't be found".into());
+            return (
+                not_retried("%ComSpec% isn't set, so cmd.exe can't be found".into()),
+                None,
+            );
         };
         let mut spec = ChildSpec::new(comspec);
         // `/s` with the whole command in quotes: cmd strips exactly that
@@ -260,33 +364,120 @@ impl Runner {
         };
         spec.timeout = script.timeout;
         spec.cancel = Some(Arc::clone(&self.cancel));
-        match child::run(&spec) {
-            Ok(out) => match out.end {
-                ChildEnd::Exited(code) => exit_outcome(script, code),
-                ChildEnd::TimedOut => RunOutcome::Failure {
-                    // Question 37: a hang is often a network or a lock.
-                    retryable: true,
-                    error: format!(
-                        "it was stopped after its timeout of {}",
-                        script.timeout.map(duration::show).unwrap_or_default()
-                    ),
-                },
-                ChildEnd::Cancelled => {
-                    // Exit: the scheduler has stopped and won't log it.
-                    tracing::warn!(
-                        target: "scheduler",
-                        "job '{job_id}': its script was stopped and the run cancelled: Launch Deck is exiting"
-                    );
-                    RunOutcome::Cancelled
-                }
-            },
+        let out = match child::run(&spec) {
+            Ok(out) => out,
             // The helper's errors name the program only (DESIGN §9.1).
-            Err(e @ ChildError::Start { .. }) => not_retried(e.to_string()),
-            Err(e) => RunOutcome::Failure {
+            Err(e @ ChildError::Start { .. }) => return (not_retried(e.to_string()), None),
+            Err(e) => {
+                return (
+                    RunOutcome::Failure {
+                        retryable: true,
+                        error: e.to_string(),
+                    },
+                    None,
+                );
+            }
+        };
+        let outcome = match out.end {
+            ChildEnd::Exited(code) => exit_outcome(script, code),
+            ChildEnd::TimedOut => RunOutcome::Failure {
+                // Question 37: a hang is often a network or a lock.
                 retryable: true,
-                error: e.to_string(),
+                error: format!(
+                    "it was stopped after its timeout of {}",
+                    script.timeout.map(duration::show).unwrap_or_default()
+                ),
             },
+            ChildEnd::Cancelled => {
+                // Exit: the scheduler has stopped and won't log it.
+                tracing::warn!(
+                    target: "scheduler",
+                    "job '{job_id}': its script was stopped and the run cancelled: Launch Deck is exiting"
+                );
+                RunOutcome::Cancelled
+            }
+        };
+        (outcome, output_text(&out))
+    }
+}
+
+/// `mount`, `share` or `script`: the job's kind in the history.
+fn kind(job: &Job) -> &'static str {
+    match job.work {
+        Work::VeraCrypt(_) => "mount",
+        Work::Share(_) => "share",
+        Work::Script(_) => "script",
+    }
+}
+
+/// What a script wrote, for the history: stdout, then stderr under its own
+/// line. `None` when it wrote nothing.
+fn output_text(out: &ChildOutput) -> Option<String> {
+    const CUT: &str = "[the start of this output was not kept]\n";
+    let mut text = String::new();
+    for (stream, heading) in [(&out.stdout, ""), (&out.stderr, "--- stderr ---\n")] {
+        if stream.text.is_empty() {
+            continue;
         }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(heading);
+        if stream.truncated {
+            text.push_str(CUT);
+        }
+        text.push_str(&stream.text);
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+/// The scheduler's own rows: a run a dependency blocked, and a missed time
+/// that was let go.
+fn record_event(event: &Event, names: &HashMap<String, (String, &'static str)>, to: &Recorder) {
+    match event {
+        Event::Run(RunEvent::Blocked {
+            job_id,
+            trigger,
+            dependency,
+            state,
+        }) => {
+            let (name, kind) = names
+                .get(job_id)
+                .cloned()
+                .unwrap_or_else(|| (job_id.clone(), "script"));
+            to.record(Record::Whole {
+                attempt: Attempt {
+                    job_id: job_id.clone(),
+                    job_name: name,
+                    kind,
+                    trigger: *trigger,
+                    attempt: 1,
+                },
+                at: Timestamp::now(),
+                end: End {
+                    outcome: Ended::Blocked,
+                    summary: None,
+                    error: Some(format!(
+                        "job '{dependency}', which it depends on, {}",
+                        dependency_text(*state)
+                    )),
+                    output: None,
+                },
+            });
+        }
+        Event::MissedSkipped { job_id, .. } => to.record(Record::Settled {
+            job_id: job_id.clone(),
+            at: Timestamp::now(),
+        }),
+        _ => {}
+    }
+}
+
+fn dependency_text(state: DependencyState) -> String {
+    match state {
+        DependencyState::Disabled => "is disabled".to_string(),
+        DependencyState::NeverRan => "hasn't run since Launch Deck started".to_string(),
+        DependencyState::Last(ended) => format!("ended its latest run as {}", ended.name()),
     }
 }
 
@@ -390,11 +581,7 @@ fn log_run(event: &RunEvent) {
             target: "scheduler",
             "job '{job_id}': blocked ({}): job '{dependency}', which it depends on, {}",
             trigger.name(),
-            match state {
-                DependencyState::Disabled => "is disabled".to_string(),
-                DependencyState::NeverRan => "hasn't run since Launch Deck started".to_string(),
-                DependencyState::Last(ended) => format!("ended its latest run as {}", ended.name()),
-            }
+            dependency_text(*state)
         ),
         RunEvent::NotStarted {
             job_id,
@@ -500,12 +687,43 @@ fn why_no_retry(request: &RunRequest, outcome: &RunOutcome) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use launchdeck_core::history::{Db, Row};
     use launchdeck_core::jobs;
 
-    fn runner(extra: &str) -> Runner {
-        let text = format!("[[job]]\nid = \"j\"\nname = \"j\"\nkind = \"macro.script\"\n{extra}\n");
+    /// A runner with a run history of its own in a temporary folder.
+    struct Fixture {
+        runner: Runner,
+        history: History,
+        state: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        /// Stops the history thread and reads what it wrote.
+        fn rows(self) -> Vec<Row> {
+            let Self {
+                runner,
+                history,
+                state,
+            } = self;
+            drop(runner);
+            drop(history);
+            let db = Db::open(state.path()).expect("opens").db;
+            db.rows().expect("reads")
+        }
+    }
+
+    fn runner(extra: &str) -> Fixture {
+        let text =
+            format!("[[job]]\nid = \"j\"\nname = \"The job\"\nkind = \"macro.script\"\n{extra}\n");
         let dir = std::env::temp_dir().display().to_string();
-        Runner {
+        let state = tempfile::tempdir().expect("temp dir");
+        let now = Timestamp::now();
+        let db = Db::open(state.path()).expect("opens").db;
+        let history =
+            History::start(db, 90, now, |e, lost| panic!("{lost} lost: {e}")).expect("starts");
+        let runner = Runner {
+            history: history.recorder(),
+            redactor: Redactor::new(true, Some(state.path()), None, None),
             jobs: jobs::parse(&text, "jobs.toml").expect("parses"),
             tokens: TokenValues {
                 ld_drive: String::new(),
@@ -516,11 +734,16 @@ mod tests {
             },
             data_root: dir,
             cancel: Cancel::new().expect("an event"),
+        };
+        Fixture {
+            runner,
+            history,
+            state,
         }
     }
 
-    fn run(runner: &Runner) -> RunOutcome {
-        runner.run(&RunRequest {
+    fn run(fixture: &Fixture) -> RunOutcome {
+        fixture.runner.run(&RunRequest {
             run: 1,
             job_id: "j".into(),
             trigger: TriggerKind::Schedule,
@@ -602,8 +825,58 @@ mod tests {
             "conditions = { path_exists = '{LD_DATA}\\launchdeck-test-no-such-folder' }",
         );
         assert!(matches!(skipped, RunOutcome::Skipped { .. }), "{skipped:?}");
-        let runner = runner("runtime = \"cmd\"\ncommand = 'exit 3'");
-        runner.cancel.cancel();
-        assert_eq!(run(&runner), RunOutcome::Cancelled);
+        let fixture = runner("runtime = \"cmd\"\ncommand = 'exit 3'");
+        fixture.runner.cancel.cancel();
+        assert_eq!(run(&fixture), RunOutcome::Cancelled);
+        // Never started, so one whole row.
+        let rows = fixture.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome.as_deref(), Some("cancelled"));
+        assert_eq!(rows[0].ended_at, Some(rows[0].started_at));
+    }
+
+    #[test]
+    fn a_run_is_a_row_with_its_output_redacted() {
+        // The script prints the data folder's path, as a script well might.
+        let mut fixture = runner("runtime = \"cmd\"\ncommand = 'exit 0'");
+        let folder = fixture.state.path().display().to_string();
+        let Work::Script(script) = &mut fixture.runner.jobs.jobs[0].work else {
+            panic!("a script job");
+        };
+        script.command = Some(format!(r"echo out {folder}\x.txt& echo err 1>&2& exit 3"));
+        let outcome = run(&fixture);
+        assert!(matches!(outcome, RunOutcome::Failure { .. }), "{outcome:?}");
+        let rows = fixture.rows();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(
+            (
+                row.job_id.as_str(),
+                row.job_name.as_str(),
+                row.kind.as_str()
+            ),
+            ("j", "The job", "script")
+        );
+        assert_eq!((row.trigger.as_str(), row.attempt), ("schedule", 1));
+        assert_eq!(row.outcome.as_deref(), Some("failure"));
+        assert_eq!(row.error.as_deref(), Some("exit code 3"));
+        assert!(row.ended_at.is_some_and(|end| end >= row.started_at));
+        let output = row.output.as_deref().expect("it wrote something");
+        assert!(output.contains(r"out <data>\x.txt"), "{output}");
+        assert!(output.contains("--- stderr ---\nerr"), "{output}");
+        assert!(!output.contains(&folder), "{output}");
+    }
+
+    #[test]
+    fn a_skipped_run_is_one_row_with_its_reason() {
+        let fixture = runner(
+            "runtime = \"cmd\"\ncommand = 'exit 0'\nconditions = { path_exists = '{LD_DATA}\\launchdeck-test-no-such-folder' }",
+        );
+        assert!(matches!(run(&fixture), RunOutcome::Skipped { .. }));
+        let rows = fixture.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].outcome.as_deref(), Some("skipped"));
+        assert!(rows[0].error.is_some());
+        assert_eq!(rows[0].output, None);
     }
 }

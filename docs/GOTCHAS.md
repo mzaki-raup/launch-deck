@@ -150,6 +150,10 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A test that unwraps a process-wide `init()` is order-dependent.** `tracing`'s global subscriber and any `OnceLock` are claimed by one test thread; the others get "already initialised". Tolerate a sibling having initialised first and assert the resulting state, or build a local instance.
 
 ## Storage and Config
+- **A value read from rows that retention deletes must be kept somewhere that isn't pruned.** Catch-up took each job's last scheduled run from the `runs` table; once the row was 90 days old and deleted, the time it stood for counted as missed again, and a yearly job would have run again every 90 days. The baseline is now written to `jobs_seen` at start (FEAT-0025).
+- **`PRAGMA user_version` reads only SQLite's 100-byte header.** A database torn anywhere else opens fine and fails at the first real statement, so "is it damaged?" has to be asked of every start-up statement, not only of the open (FEAT-0025).
+- **Set a database aside WAL first, database last, and never onto an existing name.** A new database beside another one's `-wal` is how SQLite files get corrupted, and `rename` on Windows replaces its target (FEAT-0025).
+- **A health check must not open the state database for writing.** `--self-test` may run on the data folder of a live agent, and of a newer one; it opens read-only (FEAT-0025).
 - **`fs::canonicalize` on Windows returns a `\\?\` path, and it leaks** into logs and error messages. Strip it for anything stored or shown, but keep it past the 260-character limit.
 - **Stripping `\\?\` breaks every `starts_with` against a canonicalized path.** Strip both sides or neither; a test must cover a path that already exists, not only one that doesn't. The sync engine's "is this inside the source" checks are exactly this.
 - **Prove a folder writable by writing to it, with a probe name unique per call.** A fixed probe name made two threads resolving at once report "Access is denied" (os error 5) as "not writable". Use `<name>-<pid>-<counter>` and delete it on success.

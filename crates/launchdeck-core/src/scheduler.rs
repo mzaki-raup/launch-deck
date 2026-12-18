@@ -12,7 +12,7 @@
 //! wait, a retry), since retries are timed here and nowhere else.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -138,7 +138,7 @@ pub struct Planner {
 impl Planner {
     /// Plans every enabled job's schedule triggers from `now`. Nothing
     /// counts as missed: what passed before the agent started comes from the
-    /// run history (question 30).
+    /// run history, through [`Planner::catch_up_since`] (question 30).
     pub fn new(jobs: &Jobs, now: Timestamp, tz: TimeZone) -> Self {
         let mut planner = Self {
             jobs: Vec::new(),
@@ -175,6 +175,41 @@ impl Planner {
         }
         planner.plan_all(now);
         planner
+    }
+
+    /// What was missed while Launch Deck wasn't running: a job with a time
+    /// after `since[its id]` and not after `now` runs once, or lets it go if
+    /// its `catch_up` is `skip` (docs/specs/history.md §6.2). A job that
+    /// isn't in `since` missed nothing.
+    pub fn catch_up_since(
+        &mut self,
+        since: &HashMap<String, Timestamp>,
+        now: Timestamp,
+    ) -> Vec<Event> {
+        let mut events = Vec::new();
+        for index in 0..self.jobs.len() {
+            let Some(from) = since.get(&self.jobs[index].id).copied() else {
+                continue;
+            };
+            let slot = self
+                .triggers
+                .iter()
+                .filter(|t| t.job == index)
+                .filter_map(|t| t.schedule.next_after(from, &self.tz))
+                .filter(|slot| *slot <= now)
+                .min();
+            let Some(slot) = slot else { continue };
+            if self.jobs[index].catch_up == CatchUp::Skip {
+                events.push(Event::MissedSkipped {
+                    job_id: self.jobs[index].id.clone(),
+                    slot,
+                });
+            } else if self.jobs[index].missed.is_none() {
+                self.jobs[index].missed = Some(slot);
+            }
+        }
+        self.stagger_catch_ups(now);
+        events
     }
 
     /// The earliest time anything is due, if anything is planned.
@@ -425,13 +460,27 @@ impl Scheduler {
         jobs: &Jobs,
         clock: Arc<dyn Clock>,
         delays: RetryDelays,
+        on_event: impl FnMut(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_since(jobs, clock, delays, &HashMap::new(), on_event)
+    }
+
+    /// As [`Scheduler::start`], catching up on the times each job missed
+    /// since `since[its id]`, from the run history.
+    pub fn start_since(
+        jobs: &Jobs,
+        clock: Arc<dyn Clock>,
+        delays: RetryDelays,
+        since: &HashMap<String, Timestamp>,
         mut on_event: impl FnMut(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Vec::new()),
             wake: Condvar::new(),
         });
-        let mut planner = Planner::new(jobs, clock.now(), clock.time_zone());
+        let now = clock.now();
+        let mut planner = Planner::new(jobs, now, clock.time_zone());
+        let let_go = planner.catch_up_since(since, now);
         let mut runs = Runs::new(jobs, delays);
         let thread_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -443,6 +492,7 @@ impl Scheduler {
                 // supervisor restarts it (docs/specs/scheduler.md §8).
                 let _exit_if_panicking = ExitOnPanic;
                 planner.planned().into_iter().for_each(&mut on_event);
+                let_go.into_iter().for_each(&mut on_event);
                 loop {
                     // The clock is read again on every wake, whatever woke us.
                     let now = clock.now();
@@ -932,5 +982,49 @@ mod tests {
         *clock.now.lock().expect("clock") = ts("2026-06-01T09:01:00Z");
         scheduler.send(Message::ClockMoved(ClockMove::Resumed));
         assert_eq!(started(&received).attempt, 2);
+    }
+
+    #[test]
+    fn times_missed_while_launch_deck_was_off_run_once_at_start() {
+        let jobs = load(&format!(
+            "{}{}{}{}{}",
+            job("daily", "", "{ schedule = \"daily at 09:00\" }"),
+            job(
+                "skipper",
+                "catch_up = \"skip\"",
+                "{ schedule = \"daily at 09:00\" }"
+            ),
+            job("ran", "", "{ schedule = \"daily at 09:00\" }"),
+            job("new", "", "{ schedule = \"daily at 09:00\" }"),
+            job("ahead", "", "{ schedule = \"daily at 09:00\" }"),
+        ));
+        // Off from Monday evening to Thursday noon.
+        let now = ts("2026-06-04T12:00:00Z");
+        let mut p = Planner::new(&jobs, now, TimeZone::UTC);
+        let since = HashMap::from([
+            ("daily".to_string(), ts("2026-06-01T09:00:01Z")),
+            ("skipper".to_string(), ts("2026-06-01T09:00:01Z")),
+            // It ran today already.
+            ("ran".to_string(), ts("2026-06-04T09:00:00Z")),
+            // First seen now.
+            ("new".to_string(), now),
+            // The clock went back: nothing lies in between.
+            ("ahead".to_string(), ts("2026-06-05T00:00:00Z")),
+        ]);
+        let events = p.catch_up_since(&since, now);
+        assert_eq!(
+            events,
+            [Event::MissedSkipped {
+                job_id: "skipper".into(),
+                slot: ts("2026-06-02T09:00:00Z")
+            }]
+        );
+        // Once, for the first of the three days it missed.
+        assert_eq!(
+            fired(&p.wake(now)),
+            [("daily", "2026-06-02T09:00:00Z".to_string(), true)]
+        );
+        // Nothing else is owed; the next is tomorrow's.
+        assert_eq!(p.next_due(), Some(ts("2026-06-05T09:00:00Z")));
     }
 }

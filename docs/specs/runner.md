@@ -77,8 +77,9 @@ Each job in `depends_on` is looked at in the order written:
   run, so jobs that depend on it are blocked in turn, each naming the job it
   depends on.
 - Launch Deck never starts a dependency by itself.
-- **Until the run history exists (FEAT-0025), "latest run" means since Launch
-  Deck started.** After a restart, a job whose dependency has not run yet is
+- **"Latest run" means since Launch Deck started** (question 40): the run
+  history is not consulted, because a mount that succeeded before a restart
+  may be gone. After a restart, a job whose dependency has not run yet is
   blocked until it has.
 - A retry does not go through the gate again; the first attempt did.
 
@@ -252,5 +253,5 @@ Not yet: every other script runtime, vault values in a script's environment
 and "run as admin" (FEAT-0028), mounts (FEAT-0026, FEAT-0027) — a job of
 those kinds fails at once, not retried, with a line naming the item. Nothing
 fires `at_startup` (FEAT-0029). A manual run is started from the tray's **Run Job** menu
-(FEAT-0036; built, not yet used on screen). Runs are log lines, not records (FEAT-0025), and a script's
-output is captured but not yet written anywhere (FEAT-0028).
+(FEAT-0036; built, not yet used on screen). Every attempt is a record in the run history, with a script's
+output ([history.md](history.md)); the `macro` log gets the output with FEAT-0028.

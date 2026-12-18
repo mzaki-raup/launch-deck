@@ -13,6 +13,8 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use launchdeck_core::config::{self, Config, LogLevel, Theme};
 use launchdeck_core::data_dir::{self, DataDir};
+use launchdeck_core::history::{self, Db, History};
+use launchdeck_core::jobs::Trigger;
 use launchdeck_core::jobs::{self, Jobs};
 use launchdeck_core::scheduler::ClockMove;
 use launchdeck_log::crash::{self, CrashContext};
@@ -139,12 +141,22 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             .map(|j| (j.id.clone(), j.name.clone()))
             .collect::<Vec<_>>(),
     );
+    let history = match start_history(&started) {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::error!("the run history can't be used: {e:#}");
+            started.log.flush(Duration::from_secs(5));
+            report(&format!("Launch Deck can't use its run history. {e:#}"));
+            return ExitCode::FAILURE;
+        }
+    };
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
         tokens,
         started.dd.root(),
         started.config.retry,
+        history,
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -197,6 +209,66 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Opens `state\launchdeck.db`, says what it found, and starts the `history`
+/// thread (docs/specs/history.md §5.3, §6).
+fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
+    let now = jiff::Timestamp::now();
+    let scheduled: Vec<&str> = started
+        .jobs
+        .jobs
+        .iter()
+        .filter(|j| j.enabled && j.triggers.iter().any(|t| matches!(t, Trigger::Schedule(_))))
+        .map(|j| j.id.as_str())
+        .collect();
+    let begun = Db::begin(&started.dd.join("state"), &scheduled, now)?;
+    if let Some(aside) = &begun.set_aside {
+        tracing::error!(
+            "the run history was damaged and couldn't be read; it was set aside as {} and a new one started",
+            aside.display()
+        );
+    }
+    match begun.was {
+        0 => tracing::info!("a new run history was made (version {})", history::SCHEMA),
+        history::SCHEMA => {}
+        old => tracing::info!(
+            "the run history was upgraded from version {old} to {}",
+            history::SCHEMA
+        ),
+    }
+    if begun.interrupted > 0 {
+        tracing::warn!(
+            "{} {} still going when Launch Deck last stopped; recorded as failed",
+            begun.interrupted,
+            if begun.interrupted == 1 {
+                "run was"
+            } else {
+                "runs were"
+            }
+        );
+    }
+    let (db, since) = (begun.db, begun.since);
+    let history = History::start(db, started.config.history.keep_days, now, |e, lost| {
+        if lost == 0 {
+            tracing::error!("old runs couldn't be removed from the run history: {e}");
+        } else {
+            tracing::error!(
+                "the run history couldn't be written, and {lost} {} lost: {e}",
+                if lost == 1 {
+                    "record was"
+                } else {
+                    "records were"
+                }
+            );
+        }
+    })
+    .context("Couldn't start the history thread")?;
+    Ok(scheduling::HistoryPart {
+        history,
+        since,
+        redactor: redactor(&started.exe, &started.dd, &started.config),
+    })
 }
 
 fn ui_event_text(event: &UiEvent) -> &'static str {
@@ -288,6 +360,14 @@ fn self_test(data_dir_arg: Option<PathBuf>) -> ExitCode {
     match jobs::load(dd.root()) {
         Ok(j) => println!("self-test: jobs ok ({} jobs)", j.jobs.len()),
         Err(e) => return fail("jobs", &e),
+    }
+
+    begin("state db");
+    // Looked at, never changed: an agent may be running on this folder.
+    match Db::check(&dd.join("state")) {
+        Ok(Some(version)) => println!("self-test: state db ok (version {version})"),
+        Ok(None) => println!("self-test: state db ok (none yet; the agent makes it)"),
+        Err(e) => return fail("state db", &e),
     }
 
     begin("vault");
@@ -382,14 +462,19 @@ fn debug_panic(data_dir_arg: Option<PathBuf>) -> ExitCode {
 
 /// Starts logging into `<data>\logs` with the config's settings, installs it
 /// for the whole process, and installs the crash-report panic hook.
-fn start_logging(exe: &Path, dd: &DataDir, config: &Config) -> anyhow::Result<LogHandle> {
+/// What hides the user's folders in a log line, and in the run history.
+fn redactor(exe: &Path, dd: &DataDir, config: &Config) -> Redactor {
     let home = std::env::home_dir();
-    let redactor = Redactor::new(
+    Redactor::new(
         config.log.redact,
         Some(dd.root()),
         exe.parent(),
         home.as_deref(),
-    );
+    )
+}
+
+fn start_logging(exe: &Path, dd: &DataDir, config: &Config) -> anyhow::Result<LogHandle> {
+    let redactor = redactor(exe, dd, config);
     let mut log_config = LogConfig::new(dd.join("logs"), redactor.clone());
     log_config.keep_days = config.log.keep_days;
     for (name, level) in &config.log.levels {

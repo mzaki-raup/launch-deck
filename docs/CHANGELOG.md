@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **Run history** (FEAT-0025): every attempt of every run is a row in `state\launchdeck.db`, with a script's output; kept 90 days (`[history] keep_days`), output of successful runs 7 days
+- A job that missed a scheduled time while Launch Deck was off now runs once at start (FEAT-0025)
+- A run cut off by a crash is recorded as failed at the next start; a damaged history database is set aside and a new one started; one from a newer Launch Deck is refused (FEAT-0025)
+- `--self-test` checks the state database without changing it (FEAT-0025)
+- `rusqlite` 0.44 (bundled SQLite) added, the last of ADR-029's crates; the release exe is 5.28 MB (FEAT-0017)
 - Spec for the run history (`docs/specs/history.md`), ADR-033 (the history thread) and ROADMAP questions 40–46, answered by the owner (FEAT-0025)
 - Fixed a test that failed on Forgejo CI, where the service account has no Desktop folder (FEAT-0023)
 - **Run Job** in the tray menu (FEAT-0036): lists the enabled jobs and runs the one chosen once, without retries

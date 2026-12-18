@@ -70,7 +70,8 @@ none. The outcome and whether a retry followed say the same.
 
 A script's stdout, then its stderr under a line `--- stderr ---` when it
 wrote any, each already cut to its last 64 KiB by the child-process helper
-(DESIGN §9.1).
+(DESIGN §9.1). A stream that was cut begins with the line
+`[the start of this output was not kept]`.
 
 - **Redacted like a log line** (DESIGN §13.4): with `[log] redact = true`
   the data folder, the exe folder and the user profile become `<data>`,
@@ -85,15 +86,16 @@ wrote any, each already cut to its last 64 KiB by the child-process helper
 ### 4.4 A run that never ended
 
 If Launch Deck crashed or was killed, its running rows have no outcome. At
-the next start each becomes a `failure` with the error "Launch Deck stopped
+the agent's next start (not `--self-test`, which only opens the database)
+each becomes a `failure` with the error "Launch Deck stopped
 before this run ended" (question 42). Its `ended_at` stays empty: nobody
 knows when. It is not retried.
 
 ### 4.5 Retention
 
-Rows older than `[history] keep_days` (default 90) are deleted. This runs at
-start, and after that with the first record written once 24 hours have
-passed. No timer wakes for it.
+Rows older than `[history] keep_days` (default 90) are deleted; a row that
+is still running never is. This runs at start, and after that with the first
+record written once 24 hours have passed. No timer wakes for it.
 
 ## 5. Data
 
@@ -116,8 +118,8 @@ The 7 days for the output of successful runs are fixed.
   later version is one more step in the same list.
 - Table `runs` (§4.2), with indexes on `started_at` and on
   `(job_id, started_at)`.
-- Table `jobs_seen` (`job_id`, `first_seen`): when Launch Deck first saw
-  each job with a schedule (§6.2).
+- Table `jobs_seen` (`job_id`, `since`): since when a planned time of each
+  enabled job with a schedule counts as missed (§6.2).
 
 ### 5.3 A database that can't be used (question 43)
 
@@ -126,7 +128,7 @@ The 7 days for the output of successful runs are fixed.
 | No file | Makes it |
 | An older version | Upgrades it, in one transaction |
 | **A newer version** | Touches nothing, says so, and **exits**. An older Launch Deck never writes into a newer one's data |
-| **Damaged** (SQLite says it is not a database, or corrupt) | Renames it to `launchdeck.db.damaged-<yyyymmdd-hhmmss>` with its `-wal` and `-shm`, starts a new one, and says so in the `error` log |
+| **Damaged** (SQLite says it is not a database, or corrupt, when it is opened, when unfinished runs are closed or when the baselines are read) | Renames it to `launchdeck.db.damaged-<yyyymmdd-hhmmss>` (UTC) with its `-wal` and `-shm`, starts a new one, and says so in the `error` log. Nothing is replaced: a name already taken gets `-2` |
 | Anything else (locked, no access, disk full) | Says so and exits, as for a data folder that can't be written |
 
 The set-aside file is never deleted by Launch Deck. A tray state for "the
@@ -144,7 +146,7 @@ history was set aside" waits for the tray's error state (not built yet).
   keep a schedule on time; the disk would have to be a thousand records
   behind.
 - A write that fails (disk full) is an `error` log line with the number of
-  records lost, at most one line a minute. Jobs keep running.
+  records lost. Jobs keep running.
 - At exit the thread writes what is waiting and ends. A script cancelled by
   the exit is recorded as `cancelled`.
 - A panic on it ends the agent, like any thread (the supervisor restarts
@@ -155,7 +157,11 @@ history was set aside" waits for the tray's error state (not built yet).
 At start, for each enabled job with a schedule:
 
 - Its **baseline** is the later of the start of its latest `schedule` row
-  and the time Launch Deck first saw the job (`jobs_seen`).
+  and the job's time in `jobs_seen`: when Launch Deck first saw it, or last
+  let a missed time of it go (`catch_up = "skip"`, so the same time isn't
+  logged at every start).
+- A job that is disabled, removed or loses its schedule leaves `jobs_seen`.
+  If it comes back it is new: what passed meanwhile isn't owed.
 - A job seen for the first time has now as its baseline: it missed nothing.
 - If one of its times lies after the baseline and before now, it was
   **missed**. `catch_up = "once"` runs it once; `"skip"` logs it. Catch-up
@@ -191,14 +197,20 @@ interpreter are outcomes of runs; they are recorded like any other.
 
 ## 9. Implementation notes
 
-- `launchdeck-core/src/history.rs`: `open` (create, upgrade, refuse, set
-  aside), `History` (the thread and its sender), the record types, `prune`,
-  `baselines`. `rusqlite` 0.44, `bundled` (ADR-029).
+- `launchdeck-core/src/history.rs`: `Db::begin` (the agent's start: open,
+  close unfinished runs, baselines, set aside if damaged), `Db::open`
+  (create, upgrade, refuse), `Db::check` (read-only, for `--self-test`),
+  `History` (the thread and its sender), the record types, `prune`.
+  `rusqlite` 0.44, `bundled` (ADR-029).
+- A retry joins its run when the attempt before it is the last thing
+  written for the job in this session; otherwise it starts a run of its own.
+- A job's baseline is written back to `jobs_seen` at start, so it outlives
+  the row it came from.
 - `Planner::new` takes the baselines.
 - `apps/launchdeck`: opens the database before the scheduler starts; the
   runner records the start and the end of each attempt, redacted; the
-  scheduler's `Blocked` event becomes a row. `--self-test` opens the
-  database.
+  scheduler's `Blocked` event becomes a row. `--self-test` looks at the
+  database without changing it.
 - No Windows API.
 
 ## 10. Open questions
@@ -217,4 +229,16 @@ interpreter are outcomes of runs; they are recorded like any other.
 
 ## What is implemented (2026-12-18)
 
-Nothing yet; this spec comes first.
+All of the above (FEAT-0025). Seen in the running agent on a scratch data
+folder: rows for success, a failure and its three retries in one run,
+skipped and blocked runs; output with the profile folder as `<home>`; a run
+killed with the agent recorded as failed at the next start; catch-up once
+per job after being off over a due time; a newer database refused and left
+alone; a junk file set aside. Tested but not seen in the app: retention and
+the 7-day rule, and damage past the first page. Not built: any upgrade step
+(there is only version 1), and a tray state for a set-aside database.
+
+Known limits: a row's time is the attempt's start, not its planned time; rows
+dated in the future by a wrong clock hold catch-up back and are never
+pruned; SQLite doesn't support WAL on a network share, so a data folder on a
+share is untested.

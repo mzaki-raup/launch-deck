@@ -149,10 +149,9 @@ was asleep.
 - A catch-up run counts as a `schedule` trigger for retries (DESIGN §4.4).
 
 To know what was missed across a restart, the scheduler needs each job's last
-handled time from before the restart. That is the start time of the
-job's latest `schedule` run in the run history, so it arrives with FEAT-0025.
-Until then catch-up works across **sleep** only (the agent remembers in
-memory), and after a restart nothing counts as missed.
+handled time from before the restart. That comes from the run history
+(FEAT-0025): the start of the job's latest `schedule` run, or the time the
+job was first seen ([history.md §6.2](history.md)).
 
 ### 5.3 Conditions
 
@@ -172,8 +171,8 @@ seconds, so conditions are **never** checked on the scheduler thread. The
 scheduler hands the fired trigger to a runner thread, which checks the
 conditions and then runs the job or records `skipped`.
 
-Until the run history exists (FEAT-0025), "records `skipped`" is a line in
-the `scheduler` log and the outcome handed back to the scheduler.
+A `skipped` run is a line in the `scheduler` log and a row in the run
+history ([history.md](history.md)).
 
 ## 6. Scheduling, threads and idle cost
 
@@ -267,7 +266,7 @@ Seen in the running agent on a scratch data folder: jobs due every minute
 fired on the minute, 7 to 15 ms late, and a false `path_exists` was logged as
 `skipped` with its reason.
 
-Since FEAT-0024 a fired trigger becomes a run ([runner.md](runner.md)). Not yet: `skipped` isn't a run record, and catch-up after the PC was off isn't
-built (both FEAT-0025). Not checked in the running agent: Pause All, a real
+Since FEAT-0024 a fired trigger becomes a run ([runner.md](runner.md)). Since FEAT-0025 `skipped` is a run record and catch-up works after the PC was off
+([history.md](history.md)). Not checked in the running agent: Pause All, a real
 sleep and resume, a real clock or time-zone change, `host_reachable` against
 a real host, `idle_for`, and battery power.
