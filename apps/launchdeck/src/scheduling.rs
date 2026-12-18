@@ -29,6 +29,7 @@ use launchdeck_platform_win::child::{
 use launchdeck_platform_win::system;
 
 use crate::mounts::Mounts;
+use crate::shares::Shares;
 use crate::vault_desk::VaultDesk;
 
 /// The scheduler and the runner pool. Dropping it cancels what is running
@@ -62,6 +63,7 @@ impl Scheduling {
         retry: RetrySettings,
         history: HistoryPart,
         desk: Arc<VaultDesk>,
+        shares: Arc<Shares>,
     ) -> std::io::Result<Self> {
         let HistoryPart {
             history,
@@ -136,6 +138,7 @@ impl Scheduling {
                 tokens: tokens.clone(),
                 data_root: data_root.clone(),
             },
+            shares,
             tokens,
             data_root,
             cancel: Arc::clone(&cancel),
@@ -252,6 +255,7 @@ struct Runner {
     /// For what goes into the history, as the log redacts its own lines.
     redactor: Redactor,
     mounts: Mounts,
+    shares: Arc<Shares>,
 }
 
 impl Runner {
@@ -294,10 +298,7 @@ impl Runner {
             Work::Script(script) => self.run_script(&job.id, script),
             // Nothing VeraCrypt writes is kept (docs/specs/mounts.md §7).
             Work::VeraCrypt(veracrypt) => (self.mounts.run(&job.id, veracrypt), None),
-            Work::Share(_) => (
-                not_retried("this version can't run network share jobs yet (FEAT-0027)".into()),
-                None,
-            ),
+            Work::Share(share) => (self.shares.run(&job.id, share, &self.cancel), None),
         };
         self.history.record(Record::Ended {
             key: request.run,
@@ -759,6 +760,7 @@ mod tests {
             },
             data_root: dir.clone(),
             cancel: Cancel::new().expect("an event"),
+            shares: Arc::default(),
             mounts: Mounts {
                 desk: Arc::new(VaultDesk::default()),
                 known: Mutex::new(HashMap::new()),

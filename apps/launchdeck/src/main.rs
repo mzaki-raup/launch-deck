@@ -5,6 +5,7 @@
 mod cli;
 mod mounts;
 mod scheduling;
+mod shares;
 mod vault_desk;
 mod vault_ui;
 
@@ -163,6 +164,7 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             .map(|p| paths::expand(p, &tokens, &started.dd.root().display().to_string())),
         _ => None,
     });
+    let shares = std::sync::Arc::new(shares::Shares::default());
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
         tokens,
@@ -170,6 +172,7 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         started.config.retry,
         history,
         vault.desk(),
+        std::sync::Arc::clone(&shares),
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -220,6 +223,8 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     // runners in it, are gone.
     if result.is_ok() && dismount_on_exit {
         mounts::dismount_all(portable_veracrypt.as_deref());
+        // After the volumes: a container file may be on a share.
+        shares.disconnect_ours();
     }
     if let Err(e) = &result {
         tracing::error!("the tray icon failed: {e}");

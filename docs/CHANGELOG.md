@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **Network share jobs** (FEAT-0027): a `mount` job with `target = "share"` connects a share, at a drive letter if the job has one, with the credential Windows has saved for the server; Launch Deck sends no user name or password and maps nothing persistently. A share already connected is success; `action = "dismount"` disconnects, never by force
+- A server that is off is reported after 2 s and retried, instead of holding a run for 42 s; a rejected credential or account is reported once and not retried (FEAT-0027)
+- Exit disconnects the shares Launch Deck connected, after the VeraCrypt volumes, and leaves the ones you connected yourself (FEAT-0027, question 50)
 - **VeraCrypt mount jobs** (FEAT-0026): a `mount` job with `target = "veracrypt"` mounts a container at its letter with the password or keyfile from the vault, unelevated and with no prompt; a container already at its letter is success; `action = "dismount"` dismounts, never by force
 - A keyfile kept in the vault reaches VeraCrypt over a one-time pipe and is never written to disk; a password goes on VeraCrypt's command line, which is logged only as `/p ***` (FEAT-0026, ADR-024)
 - A mount due while the vault is locked asks for the vault once and waits; if it stays locked the run is `blocked` and not retried (FEAT-0026, question 47)

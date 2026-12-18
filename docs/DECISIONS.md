@@ -151,6 +151,12 @@ fallback only if spike 3 shows it is needed.
 **Consequences.** The user manages share passwords in Windows. A share with no
 saved credential fails with a message pointing at Credential Manager.
 
+**Amended 2026-12-18 (owner, ROADMAP question 51; FEAT-0027).** Launch Deck
+doesn't look for a saved credential before connecting. With none saved,
+Windows tries the user's own Windows logon, which is right for a server that
+knows that account. If the server rejects it, the run fails without a retry
+and the message points at Credential Manager.
+
 ---
 
 ## ADR-007 · SQLite (`rusqlite`, bundled) for run history and sync state
