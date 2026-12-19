@@ -681,18 +681,23 @@ impl Shared {
     /// messages. `None` sleeps until a message: with nothing planned there is
     /// nothing to wake for.
     fn wait(&self, sleep: Option<Duration>) -> Vec<Message> {
-        let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-        if inbox.is_empty() {
-            inbox = match sleep {
-                Some(sleep) => {
-                    self.wake
-                        .wait_timeout(inbox, sleep)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
-                }
-                None => self.wake.wait(inbox).unwrap_or_else(|e| e.into_inner()),
-            };
-        }
+        let inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        // A wake with nothing in the inbox, which a condition variable may
+        // give on its own, goes back to waiting: only a message or the time
+        // ends the wait (BUG-0001).
+        let empty = |inbox: &mut Vec<Message>| inbox.is_empty();
+        let mut inbox = match sleep {
+            Some(sleep) => {
+                self.wake
+                    .wait_timeout_while(inbox, sleep, empty)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+            }
+            None => self
+                .wake
+                .wait_while(inbox, empty)
+                .unwrap_or_else(|e| e.into_inner()),
+        };
         std::mem::take(&mut *inbox)
     }
 }
@@ -1008,6 +1013,49 @@ mod tests {
 
         drop(scheduler); // stops and joins the thread
         assert!(received.iter().all(|e| !matches!(e, Event::Fired(_))));
+    }
+
+    #[test]
+    fn a_wake_with_nothing_in_the_inbox_keeps_waiting() {
+        // A condition variable may wake with no notify at all; a notify with
+        // an empty inbox looks the same to the waiter (BUG-0001).
+        let shared = Arc::new(Shared {
+            inbox: Mutex::new(Vec::new()),
+            wake: Condvar::new(),
+        });
+        let poke = Arc::clone(&shared);
+        let poker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            poke.wake.notify_all();
+        });
+        let start = std::time::Instant::now();
+        assert!(shared.wait(Some(Duration::from_millis(400))).is_empty());
+        assert!(
+            start.elapsed() >= Duration::from_millis(400),
+            "it returned after {:?}, before its time",
+            start.elapsed()
+        );
+        poker.join().expect("joins");
+
+        // With nothing due, it waits for a message, through an empty wake.
+        let poke = Arc::clone(&shared);
+        let poker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            poke.wake.notify_all();
+            std::thread::sleep(Duration::from_millis(100));
+            poke.inbox
+                .lock()
+                .expect("inbox")
+                .push(Message::Paused(true));
+            poke.wake.notify_all();
+        });
+        let got = shared.wait(None);
+        assert!(
+            matches!(got.as_slice(), [Message::Paused(true)]),
+            "{} messages",
+            got.len()
+        );
+        poker.join().expect("joins");
     }
 
     #[test]

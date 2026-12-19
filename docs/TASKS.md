@@ -125,8 +125,8 @@ Refs: FEAT-0005
 
 ```
 Version : v0.0.1
-Features : FEAT-0036
-Bugs : BUG-0001
+Features : FEAT-0037
+Bugs : BUG-0002
 Change Request : CR-0002
 ```
 
@@ -670,6 +670,17 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] App: by hand, on a throwaway TrueCrypt volume, or on one of the owner's volumes mounted by the owner
 - [ ] Docs: ADR-023 · DESIGN §5.3 · CHANGELOG · CHECKLIST
 - **Notes:** Deferred from FEAT-0006 by the owner on 2026-12-15. VeraCrypt can't create TrueCrypt-format volumes, so a test volume needs TrueCrypt itself, or the check is made by the owner on a real volume. Only `/tc` acceptance (1.25.9) and its rejection (1.26) were measured in M0.
+
+### BUG-0001 · The scheduler thread wakes with nothing to do after a spurious wake-up
+- **State:** Completed · **Spec:** docs/specs/scheduler.md · DESIGN §4, §15 (no wake-ups between due times) · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Source:** the gate, 2026-12-19: `with_nothing_planned_the_thread_waits_for_messages_only` failed once ("it kept waking", 3 clock reads instead of 2), with no change to the scheduler
+- [x] Test: `a_wake_with_nothing_in_the_inbox_keeps_waiting` notifies the condition variable with an empty inbox; before the fix the timed wait returned after 51 ms of 400
+- [x] Fix: `Shared::wait` uses `wait_timeout_while` / `wait_while` on an empty inbox, so only a message or the time ends a wait
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: n/a beyond the gate: an extra wake-up isn't visible, only counted. The fixed scheduler ran FEAT-0031's app check (a startup job with its retries, manual runs, the daily digest) with nothing out of place
+- [x] Docs: CHANGELOG · GOTCHAS
+- **Notes:** `Condvar::wait` and `wait_timeout` may return with no notify (std documents spurious wake-ups). The thread then read the clock and planned again with nothing due: harmless for runs, but a wake-up the budget forbids (DESIGN §15), and the existing test caught it now and then. **Gate, 2026-12-19:** all five commands exit 0 (339 passed / 6 ignored). Completed 2026-12-19.
 
 ## Backlog
 

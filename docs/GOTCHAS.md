@@ -110,6 +110,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A page that builds its rows once must rebuild them when a setting changes which rows exist**, not only when the data changes.
 
 ## Scheduler and Jobs
+- **A condition variable can wake with nothing to do.** `Condvar::wait` and `wait_timeout` may return spuriously, so a waiter that treats every return as "something happened" wakes when nothing is due, and a test that counts clock reads fails now and then. Wait with `wait_while` / `wait_timeout_while` on the real condition (BUG-0001).
 - **Ending one pending run re-examines the runs waiting on it.** When several must end together (Pause All), end them all first and release waiters afterwards; released one at a time, a waiter is judged against its dependency's previous outcome and can start (found in review, FEAT-0024).
 - **Jobs due at the same moment must all be in flight before any is gated.** Gated one by one in `jobs.toml` order, a job listed before its dependency finds it "not run yet" and is blocked, though both were due together. `Runs::trigger_all` accepts the whole batch first (FEAT-0024).
 - **A slept-over time can be found before Windows says the PC woke.** The scheduler's own timer, or its hourly wake, may run first, so "missed" can't depend on the resume notice. Any due time reached more than 60 s late is a missed time and follows `catch_up` (FEAT-0023).

@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The scheduler no longer wakes with nothing to do after a spurious wake-up of its condition variable (BUG-0001)
 - **The supervisor** (FEAT-0030): `LaunchDeck.exe` with no option now starts the agent and watches it. After a crash, or 30 s without a heartbeat, it writes a crash report and starts the agent again after 1, 2, 5, 10, then 30 s, and the startup sequence goes on where it stopped. `--agent` is the agent alone, for debugging (ADR-036, question 60)
 - **Safe mode** (FEAT-0030): three crashes within two minutes start Launch Deck in safe mode, where nothing runs unless you start it. The tray icon carries a badge, a notice names the jobs that were running, and **Leave Safe Mode** in the tray menu starts it normally. `--safe-mode` starts in it (questions 61–63)
 - A balloon says when Launch Deck was restarted after a problem, at most once in 10 minutes (FEAT-0030)
