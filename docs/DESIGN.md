@@ -91,14 +91,14 @@
 | `--agent` | The agent on its own, without a supervisor. Use while debugging so a panic isn't swallowed by a restart. |
 | `--settings` | The settings window. |
 | `--data-dir <path>` | Use this data folder instead of `LaunchDeckData\` beside the exe. |
-| `--autostart` | Started by Windows at logon: waits for the start delay, then runs as the agent (§12.1). Until the supervisor exists (FEAT-0030) it is the agent itself. |
-| `--safe-mode` | Agent with every trigger off except manual; nothing runs by itself (§12.3). |
+| `--autostart` | Started by Windows at logon: the supervisor, after the start delay (§12.1). |
+| `--safe-mode` | The supervisor (or, with `--agent`, the agent alone) in safe mode: every trigger off except manual; nothing runs by itself (§12.3). |
 | `--run "<job name or id>"` | Ask the running agent to run a job now; exit 0 when it was queued. Starts nothing itself. |
 | `--dismount-all` | Ask the running agent to dismount every container (the panic action). |
 | `--self-test` | Headless smoke check for CI and the gate: resolve the data folder, start logging, load and validate `config.toml` and `jobs.toml`, open the state database, round-trip a vault in memory with a test password, plan a dry-run sync between two temporary folders, run a `cmd /c echo` macro, exit non-zero on any failure. No window, no tray icon, no real mount. One flushed line per check, named before its verdict. |
 | `--version`, `--help` | Print and exit. |
 
-M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until the supervisor arrives (M1), a run with no flag is the agent. An unknown option, a mode given twice or a `--data-dir` without a folder exits 2 and names the mistake. A release build has no console of its own: `--version`, `--help` and `--self-test` attach to the console of whoever started them, and a usage or startup error with no console is shown in a message box (never by `--self-test`). The self-test runs data folder → `config.toml` → logging → `jobs.toml` → vault → a `cmd /c echo` macro through the child-process helper (FEAT-0022), since logging takes its settings from the config and must be up before any secret is handled (FEAT-0021).
+M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; M1 adds the supervisor (a run with no flag), `--autostart` and `--safe-mode`, and the two options the supervisor gives the agent, `--heartbeat <pipe>` and `--restarted` ([specs/supervisor.md §4.1](specs/supervisor.md)). An unknown option, a mode given twice or a `--data-dir` without a folder exits 2 and names the mistake. A release build has no console of its own: `--version`, `--help` and `--self-test` attach to the console of whoever started them, and a usage or startup error with no console is shown in a message box (never by `--self-test`). The self-test runs data folder → `config.toml` → logging → `jobs.toml` → vault → a `cmd /c echo` macro through the child-process helper (FEAT-0022), since logging takes its settings from the config and must be up before any secret is handled (FEAT-0021).
 
 **Threads inside the agent**
 
@@ -109,7 +109,7 @@ M0 has `--data-dir`, `--agent`, `--version`, `--help` and `--self-test`; until t
 | **Runner pool** (2–4 threads, `runner-1` on, by the PC's processors) | Executes runs: mounts, sync passes, script processes. A sync job's copy work runs here. Checks a run's conditions first. |
 | **Watcher thread** | Owns the `notify` watchers; debounces events and turns them into run requests. |
 | **Input thread** | Only while recording or playing an input macro: owns the low-level mouse hook (`WH_MOUSE_LL`), which needs its own message loop, and the `SendInput` playback. Exits when idle. |
-| **IPC thread** | Named-pipe server for the settings process, `--run`, `--dismount-all` and the supervisor heartbeat. |
+| **IPC thread** | Named-pipe server for the settings process, `--run` and `--dismount-all`. The supervisor's heartbeat has its own pipe, written by the UI thread (ADR-036). |
 | **Log thread** | Writes log lines from a bounded channel (§13). |
 | **Keyfile pipe** (`keyfile-pipe`) | Only while a keyfile container's VeraCrypt runs: serves the key once over the one-time pipe and ends (ADR-024, [specs/mounts.md §4.6](specs/mounts.md)). |
 | **History thread** | Owns `state\launchdeck.db`: writes run records from a bounded channel, everything waiting in one transaction (ADR-033). Asleep unless a run starts or ends. |
@@ -600,7 +600,7 @@ Rules: every list has empty, loading and error states; every destructive action 
 
 ### 12.1 Startup sequence
 
-1. Supervisor starts (at logon with `--autostart`, after the start delay), takes the mutex, spawns the agent.
+1. Supervisor starts (at logon with `--autostart`, after the start delay), takes the mutex, spawns the agent. In safe mode steps 5 and 6 don't happen.
 2. Agent resolves the data folder, starts logging, loads config and jobs (falling back to `state\last-good\` on a parse error, logged).
 3. Tray icon appears; the digest is shown if due (§13.3).
 4. Vault unlock per §6.2 — jobs that don't need the vault start right away; the rest wait.
@@ -613,16 +613,16 @@ Rules: every list has empty, loading and error states; every destructive action 
 
 As in the owner's sibling projects:
 
-- Watches the agent's process handle and a heartbeat over the pipe every 5 s (sent by the UI thread, so a frozen message loop counts as a hang).
+- Watches the agent's process handle and a heartbeat over its own pipe every 5 s (sent by the UI thread, so a frozen message loop counts as a hang; **✔ Decided, Q60, ADR-036**). The rules are in [specs/supervisor.md](specs/supervisor.md).
 - Crash (non-zero exit without the clean-exit message) → backoff 1 s, 2 s, 5 s, 10 s, 30 s → respawn.
 - Hang (no heartbeat for 30 s) → terminate, crash report, respawn.
 - Clean exit (tray **Exit**, logoff, shutdown) → the supervisor exits too.
-- The user is told with one balloon per 10 minutes at most: "Launch Deck restarted after a problem — View report".
+- The user is told with one balloon per 10 minutes at most: "Launch Deck restarted", naming the jobs that were running. Clicking it does nothing until the settings app.
 
 ### 12.3 Resuming and safe mode
 
 - **Resume.** A restarted agent reads `startup-journal.toml`: jobs `done` are skipped; jobs `running` or `pending` run again (mount jobs are idempotent by §7, so a mount that actually completed is detected rather than repeated). Sync runs interrupted mid-pass are re-planned from the state DB; leftover `.ldtmp` files are removed.
-- **Safe mode.** `max_restarts` crashes within `crash_window` (3 in 2 min) → the agent restarts with `--safe-mode`: only manual triggers, real-time watchers off, input macros off. A notice names the job running in the crashing span (from the crash report's `tracing` span) with **Disable that job** / **Try again**.
+- **Safe mode.** `max_restarts` crashes within `crash_window` (3 in 2 min) → the agent restarts with `--safe-mode`: only manual triggers, real-time watchers off, input macros off. A notice names the jobs that were running at the last crash (from the run history). **✔ Decided (Q61–Q63):** in M1 the tray menu offers **Leave Safe Mode**, the icon carries a badge, and safe mode ends only when the user leaves it or starts Launch Deck again; disabling the job waits for the settings app.
 - **Crash reports** (`crash\<date>-<time>Z.txt`, UTC): version, Windows build, panic message and backtrace or "hang"/exit code, the job and run in progress, the last 200 log lines — with the data folder, exe folder and user profile replaced by `<data>`, `<app>`, `<home>`, and **no secret ever** (§14). Newest 20 kept.
 
 ---

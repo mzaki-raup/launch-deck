@@ -78,6 +78,10 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
 
 ## Tray, Startup and Supervisor
+- **A pipe client that comes and goes before the server listens breaks `ConnectNamedPipe` with `ERROR_NO_DATA`.** Treated as a failure, the heartbeat pipe stayed shut, so the real agent could never connect and was "hung" 30 s later. Disconnect and listen again (FEAT-0030).
+- **A timer handled through the busy-handler queue stops while the tray menu is open.** `TrackPopupMenu` runs inside a handler, so a deferred `WM_TIMER` waits for the menu to close; a heartbeat sent that way makes an open menu look like a hang. Handle the heartbeat timer before the busy check: it touches no state (FEAT-0030).
+- **An agent the supervisor started holds no single-instance mutex.** The supervisor holds it, so once the supervisor is killed the name is free and a new start runs a second agent on the same data folder. When the heartbeat finds the supervisor gone, the agent takes the mutex itself (FEAT-0030).
+- **A safe mode that clears every trigger also empties the list of scheduled jobs.** Passed to the run history, that list resets the baselines, and the times missed in safe mode are forgotten. Take the list before clearing the triggers (FEAT-0030).
 - **Logoff and shutdown never reach the code after the message loop.** Windows sends `WM_ENDSESSION` and ends the process when the handler returns; `WM_CLOSE`, `WM_DESTROY` and whatever follows `tray::run` don't happen. Do the leaving work inside the handler, and ask for the time with `ShutdownBlockReasonCreate` (FEAT-0029).
 - **A logon id (LUID) is only unique until the PC restarts.** Ids are handed out in order from boot, so the same number comes back after a restart. To tell one logon from another, pair it with the logon time from `LsaGetLogonSessionData` (FEAT-0029).
 - **A relative `--data-dir` in a `Run` value points nowhere.** Windows starts the exe with another current folder. Write the whole path (`std::path::absolute`, not `canonicalize`, which adds `\\?\`) (FEAT-0029).

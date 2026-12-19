@@ -339,6 +339,7 @@ dependencies = [
  "launchdeck-log",
  "launchdeck-macro",
  "launchdeck-platform-win",
+ "launchdeck-supervisor",
  "launchdeck-vault",
  "secrecy",
  "tempfile",
@@ -389,6 +390,10 @@ dependencies = [
  "windows",
  "zeroize",
 ]
+
+[[package]]
+name = "launchdeck-supervisor"
+version = "0.0.0"
 
 [[package]]
 name = "launchdeck-vault"

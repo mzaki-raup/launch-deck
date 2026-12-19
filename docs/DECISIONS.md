@@ -1251,3 +1251,44 @@ file, since the scheduler thread must not do file I/O.
 database is set aside, and DESIGN names a file a user can read. Writing from
 the scheduler thread: a flush on a slow USB stick would delay every timer.
 
+---
+
+## ADR-036 · The supervisor process and its heartbeat pipe
+
+**Status:** Accepted (owner, 2026-12-19; ROADMAP questions 60–63) · **Milestone:** M1 · **Item:** FEAT-0030
+
+**Context.** ADR-002 and ADR-011 make `LaunchDeck.exe` with no flags a
+supervisor that hears a heartbeat "over the IPC pipe" every 5 s. That pipe
+(for the settings app and `--run`) isn't built yet, and it will carry
+requests the supervisor has no business with.
+
+**Decision.**
+- The supervisor makes its own pipe per agent: a random name under
+  `\\.\pipe\LaunchDeck-heartbeat-`, one instance, first instance only,
+  inbound, local clients only, a current-user-only DACL, not inherited. The
+  agent gets its name as `--heartbeat <pipe>` and opens it first of all; only
+  the process the supervisor started is read.
+- The agent writes single bytes: `.` alive (every 5 s from a `WM_TIMER` on
+  its UI thread, also while a menu is open), `S` ending on purpose, `R`
+  leave safe mode. An unknown byte counts as alive.
+- The agent runs in no Job Object, so ending the supervisor doesn't end it.
+  The supervisor holds the single-instance mutex; the agent it starts
+  doesn't claim it.
+- The decisions (backoff, crash window, safe mode, giving up) live in a new
+  crate, `launchdeck-supervisor`, with no Windows code and no dependency;
+  the Windows side is `launchdeck-platform-win::watch`.
+
+**Consequences.**
+- No new dependency; one more process, as ADR-002 planned.
+- A crash is "ended without `S` and not with code 0". An agent killed from
+  outside counts as a crash, which the owner's check uses.
+- The agent's start delay at logon moved to the supervisor
+  (docs/specs/startup.md §4.2).
+- The IPC pipe, when it comes, does not carry the heartbeat.
+
+**Rejected.** Building the IPC pipe first: more work before any restart
+works, and a heartbeat on a request pipe must share its thread and its
+security checks. The process handle alone: a frozen agent would never be
+noticed.
+
+

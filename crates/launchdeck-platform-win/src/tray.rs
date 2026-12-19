@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    ExcludeClipRect, FillRect, GetDC, GetTextExtentPoint32W, HFONT, HGDIOBJ, ReleaseDC,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
+    CreateFontIndirectW, DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+    DeleteObject, DrawTextW, ExcludeClipRect, FillRect, GetDC, GetTextExtentPoint32W, HFONT,
+    HGDIOBJ, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
@@ -39,21 +40,21 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DispatchMessageW, FindWindowW, GA_ROOT, GWLP_USERDATA, GetAncestor, GetCursorPos, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON,
-    InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
-    MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_ENABLED, MFS_GRAYED,
-    MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND, MSG, MessageBoxW, NONCLIENTMETRICSW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
-    SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowLongPtrW,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    CREATESTRUCTW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DI_NORMAL, DefWindowProcW,
+    DestroyIcon, DestroyMenu, DispatchMessageW, DrawIconEx, FindWindowW, GA_ROOT, GWLP_USERDATA,
+    GetAncestor, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU,
+    ICONINFO, IDI_APPLICATION, IMAGE_ICON, InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer,
+    LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW,
+    MFS_CHECKED, MFS_ENABLED, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA,
+    MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND, MSG, MessageBoxW,
+    NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SM_CXSMICON, SM_CYSMICON, SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer,
+    SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_LBUTTONDBLCLK,
     WM_MEASUREITEM, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
     WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -71,7 +72,13 @@ pub(crate) const WM_VAULT_WINDOW: u32 = WM_APP + 3;
 const WM_WAKE: u32 = WM_APP + 4;
 /// Shows the settings placeholder outside the busy handler.
 const WM_SHOW_SETTINGS: u32 = WM_APP + 5;
+/// The supervisor's pipe broke: posted, so the agent hears of it outside a
+/// busy handler.
+const WM_SUPERVISOR_GONE: u32 = WM_APP + 6;
 const TIMER_IDLE: usize = 1;
+const TIMER_HEARTBEAT: usize = 2;
+/// How often the UI thread tells the supervisor it is alive (DESIGN §12.2).
+pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
 
 /// `TaskbarCreated`, registered once in `run`.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -88,11 +95,15 @@ thread_local! {
     /// The Run Job items' labels while a menu is open, for the dark menu's
     /// drawing.
     static MENU_JOBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The pipe to the supervisor, written by the heartbeat timer. It touches
+    /// no other state, so it runs while a handler is busy too: an open menu
+    /// isn't a hang.
+    static HEARTBEAT: RefCell<Option<crate::watch::Heartbeat>> = const { RefCell::new(None) };
 }
 
 /// The menu's labels. A dark menu is owner-drawn, and an item's data is its
 /// label's index here; 0 is the separator.
-const LABELS: [&str; 8] = [
+const LABELS: [&str; 10] = [
     "",
     "Open Settings",
     "Pause All",
@@ -101,7 +112,12 @@ const LABELS: [&str; 8] = [
     "Lock Vault",
     "Exit",
     "Run Job",
+    "Safe Mode: Only Manual Runs",
+    "Leave Safe Mode",
 ];
+/// The safe-mode lines' indices in [`LABELS`].
+const LABEL_SAFE_MODE: usize = 8;
+const LABEL_LEAVE_SAFE_MODE: usize = 9;
 /// The index of "Run Job" in [`LABELS`]; it opens the submenu.
 const LABEL_RUN_JOB: usize = 7;
 /// A Run Job item's data and id: this plus its place in the list.
@@ -118,6 +134,9 @@ const MENU_UNLOCK_VAULT: usize = 4;
 const MENU_LOCK_VAULT: usize = 5;
 /// The submenu's parent; choosing it does nothing.
 const MENU_RUN_JOB: usize = 6;
+/// Safe mode's own line, always disabled.
+const MENU_SAFE_MODE: usize = 7;
+const MENU_LEAVE_SAFE_MODE: usize = 8;
 
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
@@ -158,6 +177,11 @@ pub enum UiEvent {
     /// has to be done in the handler.
     SessionEnding,
     Exit,
+    /// "Leave Safe Mode" was chosen. The window closes after the handler, as
+    /// on Exit.
+    LeaveSafeMode,
+    /// The supervisor's pipe broke: nothing restarts the agent any more.
+    SupervisorGone,
 }
 
 /// The vault's line in the tray menu (DESIGN §6.2, Q22).
@@ -214,6 +238,23 @@ impl Ui {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_IDLE) };
     }
 
+    /// Shows a tray balloon (ADR-013, ADR-028). Text is cut to what Windows
+    /// takes: 63 characters of title, 255 of text.
+    pub fn notify(&self, title: &str, text: &str) {
+        let mut data = icon_data(self.hwnd);
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING;
+        let title: Vec<u16> = title
+            .encode_utf16()
+            .take(data.szInfoTitle.len() - 1)
+            .collect();
+        data.szInfoTitle[..title.len()].copy_from_slice(&title);
+        let text: Vec<u16> = text.encode_utf16().take(data.szInfo.len() - 1).collect();
+        data.szInfo[..text.len()].copy_from_slice(&text);
+        // SAFETY: a fully initialised struct for our own icon.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
     fn set_idle_timer(&self, after: Duration) {
         let ms = after.as_millis().clamp(1_000, u128::from(u32::MAX / 2)) as u32;
         // SAFETY: a one-shot use of a timer on our own window, replaced on
@@ -262,6 +303,19 @@ pub struct TrayOptions {
     /// Where the icon's window handle is kept between runs, e.g.
     /// `<data>\state\tray-window.txt`.
     pub state_file: PathBuf,
+    /// The supervisor's pipe, when a supervisor started this agent: written
+    /// every [`HEARTBEAT_EVERY`] from this thread.
+    pub heartbeat: Option<crate::watch::Heartbeat>,
+    /// Safe mode: a badge on the icon, the tooltip, and two menu lines.
+    pub safe_mode: bool,
+}
+
+/// Writes a last byte to the supervisor and stops the heartbeat. For the
+/// agent's handler, on the UI thread; nothing happens without a supervisor.
+pub fn end_heartbeat(last: u8) {
+    if let Some(heartbeat) = HEARTBEAT.take() {
+        heartbeat.last(last);
+    }
 }
 
 /// Asks a running instance to come forward (it opens Settings). Returns
@@ -283,6 +337,7 @@ struct State {
     ui: Ui,
     tooltip: String,
     paused: bool,
+    safe_mode: bool,
     taskbar_created: u32,
     state_file: PathBuf,
 }
@@ -307,11 +362,13 @@ pub fn run(
     // icon when Explorer restarts.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
+    HEARTBEAT.set(options.heartbeat);
     let state = Box::new(State {
         on_event,
         ui,
         tooltip: options.tooltip,
         paused: false,
+        safe_mode: options.safe_mode,
         taskbar_created,
         state_file: options.state_file,
     });
@@ -408,11 +465,20 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-fn add_icon(hwnd: HWND, tooltip: &str, modify: bool) -> bool {
+fn add_icon(hwnd: HWND, tooltip: &str, modify: bool, badge: bool) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
-    let own_icon = load_app_icon();
+    let mut own_icon = load_app_icon();
+    if badge && let Some(icon) = own_icon {
+        // The badged copy replaces the plain one; without it the plain icon
+        // stays, and the tooltip and the menu still say so.
+        if let Some(badged) = badged(icon) {
+            // SAFETY: our own icon from load_app_icon, used no more.
+            let _ = unsafe { DestroyIcon(icon) };
+            own_icon = Some(badged);
+        }
+    }
     data.hIcon = match own_icon {
         Some(icon) => icon,
         // SAFETY: a stock icon, no module needed; only if the exe has no icon resource.
@@ -454,8 +520,90 @@ fn load_app_icon() -> Option<HICON> {
     Some(HICON(handle.0))
 }
 
+/// The app icon with a warning badge in its lower right quarter, drawn
+/// here so it is sharp at the small-icon size of any DPI (safe mode).
+fn badged(icon: HICON) -> Option<HICON> {
+    // SAFETY: GetSystemMetrics has no preconditions.
+    let (cx, cy) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: cx,
+        // Negative: rows from the top.
+        biHeight: -cy,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+    };
+    let info = BITMAPINFO {
+        bmiHeader: header,
+        ..Default::default()
+    };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: a memory DC and a 32-bit DIB section of the icon's size, both
+    // freed below; `bits` points at the DIB's pixels while it lives, and
+    // nothing else uses them.
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let dib = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok();
+        let Some(dib) = dib.filter(|_| !bits.is_null()) else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
+        let old = SelectObject(dc, HGDIOBJ(dib.0));
+        let _ = DrawIconEx(dc, 0, 0, icon, cx, cy, 0, None, DI_NORMAL);
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (cx * cy) as usize);
+        draw_badge(pixels, cx as usize, cy as usize);
+        let mask = CreateBitmap(cx, cy, 1, 1, None);
+        let made = CreateIconIndirect(&ICONINFO {
+            fIcon: true.into(),
+            hbmMask: mask,
+            hbmColor: dib,
+            ..Default::default()
+        });
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        let _ = DeleteObject(HGDIOBJ(mask.0));
+        made.ok()
+    }
+}
+
+/// Draws the badge into 32-bit ARGB pixels, `w` by `h`, rows from the top:
+/// an amber disc with a dark rim and a dark "!".
+fn draw_badge(pixels: &mut [u32], w: usize, h: usize) {
+    const AMBER: u32 = 0xFF_F0_A0_00;
+    const DARK: u32 = 0xFF_20_20_20;
+    // DrawIconEx may leave every alpha at 0 on a DIB that had none: then
+    // whatever it drew is opaque.
+    if pixels.iter().all(|p| p >> 24 == 0) {
+        for p in pixels.iter_mut().filter(|p| **p != 0) {
+            *p |= 0xFF00_0000;
+        }
+    }
+    let r = w.min(h) as f32 * 0.3;
+    let (cx, cy) = (w as f32 - r, h as f32 - r);
+    let bar = (r * 0.35).max(1.0);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            if d > r {
+                continue;
+            }
+            let in_mark = (px - cx).abs() <= bar / 2.0
+                && ((py >= cy - r * 0.62 && py <= cy + r * 0.12)
+                    || (py >= cy + r * 0.32 && py <= cy + r * 0.62));
+            pixels[y * w + x] = if d > r - 1.0 || in_mark { DARK } else { AMBER };
+        }
+    }
+}
+
 fn tooltip_text(state: &State) -> String {
     let mut text = state.tooltip.clone();
+    if state.safe_mode {
+        text.push_str(" (safe mode)");
+    }
     if state.paused {
         text.push_str(" (paused)");
     }
@@ -470,7 +618,7 @@ fn send(hwnd: HWND, state: &mut State, event: UiEvent) {
     let before = state.ui.vault.get();
     (state.on_event)(event, &state.ui);
     if state.ui.vault.get() != before {
-        add_icon(hwnd, &tooltip_text(state), true);
+        add_icon(hwnd, &tooltip_text(state), true, state.safe_mode);
     }
 }
 
@@ -495,6 +643,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == WM_SHOW_SETTINGS {
         show_settings_placeholder(hwnd);
+        return LRESULT(0);
+    }
+    if msg == WM_TIMER && wparam.0 == TIMER_HEARTBEAT {
+        beat(hwnd);
         return LRESULT(0);
     }
     // Theme messages touch no state, so they run even while a handler is
@@ -538,6 +690,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             | WM_POWERBROADCAST
             | WM_TIMECHANGE
             | WM_ENDSESSION
+            | WM_SUPERVISOR_GONE
             | WM_DESTROY
     ) || (msg == taskbar_created && msg != 0);
     if !ours {
@@ -571,7 +724,13 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
     match msg {
         WM_CREATE => {
             state.ui.hwnd = hwnd;
-            if add_icon(hwnd, &tooltip_text(state), false) {
+            if HEARTBEAT.with_borrow(Option::is_some) {
+                beat(hwnd);
+                let every = HEARTBEAT_EVERY.as_millis() as u32;
+                // SAFETY: a repeating timer on our own window, for its life.
+                unsafe { SetTimer(Some(hwnd), TIMER_HEARTBEAT, every, None) };
+            }
+            if add_icon(hwnd, &tooltip_text(state), false, state.safe_mode) {
                 send(hwnd, state, UiEvent::IconShown);
             }
             let _ = std::fs::write(&state.state_file, (hwnd.0 as isize).to_string());
@@ -636,6 +795,10 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             send(hwnd, state, UiEvent::ClockChanged);
             LRESULT(0)
         }
+        WM_SUPERVISOR_GONE => {
+            send(hwnd, state, UiEvent::SupervisorGone);
+            LRESULT(0)
+        }
         // wparam 0: the logoff was called off after all.
         WM_ENDSESSION if wparam.0 != 0 => {
             // Asks Windows for the time to finish, and says why on its
@@ -665,13 +828,28 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
         }
         m if m == state.taskbar_created && m != 0 => {
             // Explorer restarted: the icon is gone and must be added again.
-            if add_icon(hwnd, &tooltip_text(state), false) {
+            if add_icon(hwnd, &tooltip_text(state), false, state.safe_mode) {
                 send(hwnd, state, UiEvent::IconShown);
             }
             LRESULT(0)
         }
         // SAFETY: default processing of a message for our window.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// The heartbeat timer: one byte to the supervisor. When the pipe has
+/// broken the timer stops, and the agent hears of it.
+fn beat(hwnd: HWND) {
+    let alive = HEARTBEAT.with_borrow_mut(|h| h.as_mut().is_none_or(|h| h.beat()));
+    if !alive {
+        HEARTBEAT.take();
+        // SAFETY: our own window's timer, and a private message with no
+        // payload to it.
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_HEARTBEAT);
+            let _ = PostMessageW(Some(hwnd), WM_SUPERVISOR_GONE, WPARAM(0), LPARAM(0));
+        }
     }
 }
 
@@ -709,6 +887,9 @@ fn show_menu(hwnd: HWND, state: &mut State) {
     let Some(menu) = build_menu(state.paused, state.ui.vault.get(), &jobs, dark) else {
         return;
     };
+    if state.safe_mode {
+        add_safe_mode_items(menu, dark);
+    }
     MENU_JOBS.set(jobs);
     if dark {
         MENU_FONT.set(menu_font(hwnd));
@@ -743,7 +924,7 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         MENU_OPEN_SETTINGS => open_settings(hwnd, state),
         MENU_PAUSE_ALL => {
             state.paused = !state.paused;
-            add_icon(hwnd, &tooltip_text(state), true);
+            add_icon(hwnd, &tooltip_text(state), true, state.safe_mode);
             send(hwnd, state, UiEvent::PauseChanged(state.paused));
         }
         MENU_UNLOCK_VAULT => send(hwnd, state, UiEvent::UnlockVault),
@@ -753,6 +934,12 @@ fn show_menu(hwnd: HWND, state: &mut State) {
             if let Some(id) = id {
                 send(hwnd, state, UiEvent::RunJob(id));
             }
+        }
+        MENU_LEAVE_SAFE_MODE => {
+            send(hwnd, state, UiEvent::LeaveSafeMode);
+            // As for Exit, below.
+            // SAFETY: posting to our own window.
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
         MENU_EXIT => {
             send(hwnd, state, UiEvent::Exit);
@@ -775,17 +962,22 @@ fn chosen_job(jobs: &[(String, String)], chosen: usize) -> Option<String> {
 /// A job's name as a menu label: cut in the middle when long, and with `&`
 /// doubled, which a menu would otherwise read as "underline the next letter".
 fn job_label(name: &str) -> String {
+    shorten_middle(name, JOB_LABEL_MAX).replace('&', "&&")
+}
+
+/// `name` cut in the middle to at most `max` characters, with an ellipsis
+/// where it was cut.
+pub fn shorten_middle(name: &str, max: usize) -> String {
     let count = name.chars().count();
-    let shown = if count > JOB_LABEL_MAX {
-        let head = (JOB_LABEL_MAX - 1) / 2;
-        let tail = JOB_LABEL_MAX - 1 - head;
+    if count > max && max > 1 {
+        let head = (max - 1) / 2;
+        let tail = max - 1 - head;
         let start: String = name.chars().take(head).collect();
         let end: String = name.chars().skip(count - tail).collect();
         format!("{start}…{end}")
     } else {
         name.to_string()
-    };
-    shown.replace('&', "&&")
+    }
 }
 
 /// The "Run Job" submenu: one item per job, in the order given.
@@ -898,6 +1090,40 @@ fn build_menu(paused: bool, vault: VaultMenu, jobs: &[String], dark: bool) -> Op
             let _ = SetMenuInfo(menu, &info);
         }
         Some(menu)
+    }
+}
+
+/// Safe mode's two lines and a separator, at the top of the menu: its own
+/// line, disabled, then Leave Safe Mode.
+fn add_safe_mode_items(menu: HMENU, dark: bool) {
+    let items = [
+        (true, MENU_SAFE_MODE, LABEL_SAFE_MODE),
+        (false, MENU_LEAVE_SAFE_MODE, LABEL_LEAVE_SAFE_MODE),
+        (false, 0, 0),
+    ];
+    for (position, (greyed, id, label)) in items.into_iter().enumerate() {
+        let mut text: Vec<u16> = LABELS[label].encode_utf16().chain([0]).collect();
+        let mut kind = if label == 0 {
+            MFT_SEPARATOR
+        } else {
+            MFT_STRING
+        };
+        if dark {
+            kind |= MFT_OWNERDRAW;
+        }
+        let item = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA | MIIM_STRING,
+            fType: kind,
+            fState: if greyed { MFS_GRAYED } else { MFS_ENABLED },
+            wID: id as u32,
+            dwItemData: label,
+            dwTypeData: PWSTR(text.as_mut_ptr()),
+            ..Default::default()
+        };
+        // SAFETY: a menu the caller owns, and a complete item whose label
+        // outlives the call (the menu copies it).
+        let _ = unsafe { InsertMenuItemW(menu, position as u32, true, &item) };
     }
 }
 
@@ -1161,5 +1387,67 @@ mod tests {
         );
         assert_eq!(chosen_job(&jobs, MENU_JOB_FIRST + 2), None);
         assert_eq!(chosen_job(&jobs, MENU_EXIT), None);
+    }
+
+    #[test]
+    fn safe_mode_puts_its_line_and_leave_safe_mode_at_the_top() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemID, GetMenuState, MF_GRAYED};
+        for dark in [false, true] {
+            let menu = build_menu(false, VaultMenu::Unlocked, &[], dark).expect("menu");
+            add_safe_mode_items(menu, dark);
+            let all = labels(menu);
+            assert_eq!(
+                all[..4],
+                [
+                    "Safe Mode: Only Manual Runs",
+                    "Leave Safe Mode",
+                    "",
+                    "Open Settings"
+                ],
+                "dark: {dark}"
+            );
+            assert_eq!(all.last().map(String::as_str), Some("Exit"));
+            // SAFETY: reading our own menu.
+            unsafe {
+                // Its own line says so and can't be chosen; Leave can.
+                assert_ne!(GetMenuState(menu, 0, MF_BYPOSITION) & MF_GRAYED.0, 0);
+                assert_eq!(GetMenuState(menu, 1, MF_BYPOSITION) & MF_GRAYED.0, 0);
+                assert_eq!(GetMenuItemID(menu, 1) as usize, MENU_LEAVE_SAFE_MODE);
+                let _ = DestroyMenu(menu);
+            }
+        }
+    }
+
+    #[test]
+    fn the_badge_sits_in_the_lower_right_and_leaves_the_rest() {
+        for size in [16usize, 20, 24, 32] {
+            // A plain opaque blue icon.
+            let mut pixels = vec![0xFF_00_40_C0u32; size * size];
+            draw_badge(&mut pixels, size, size);
+            let at = |x: usize, y: usize| pixels[y * size + x];
+            assert_eq!(at(0, 0), 0xFF_00_40_C0, "{size}: the top left is the icon");
+            assert_eq!(
+                at(size - 1, 0),
+                0xFF_00_40_C0,
+                "{size}: so is the top right"
+            );
+            // The pixel nearest the middle of the mark's bar.
+            let r = size as f32 * 0.3;
+            let middle = size as f32 - r;
+            let x = (middle - 0.5).round() as usize;
+            let y = (middle - r * 0.3 - 0.5).round() as usize;
+            assert_eq!(at(x, y), 0xFF_20_20_20, "{size}: the mark");
+            let amber = (0..size * size)
+                .filter(|&i| pixels[i] == 0xFF_F0_A0_00)
+                .count();
+            assert!(amber >= size, "{size}: {amber} amber pixels");
+            assert!(pixels.iter().all(|p| p >> 24 == 0xFF), "{size}: opaque");
+        }
+        // An icon drawn with no alpha at all is made opaque where it drew.
+        let mut pixels = vec![0u32; 256];
+        pixels[0] = 0x00_10_20_30;
+        draw_badge(&mut pixels, 16, 16);
+        assert_eq!(pixels[0], 0xFF_10_20_30);
+        assert_eq!(pixels[1], 0, "untouched transparency stays");
     }
 }

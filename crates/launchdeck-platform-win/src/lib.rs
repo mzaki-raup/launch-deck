@@ -31,6 +31,8 @@ pub mod tray;
 pub mod vault_window;
 #[cfg(windows)]
 pub mod veracrypt;
+#[cfg(windows)]
+pub mod watch;
 
 #[cfg(windows)]
 pub use console::{attach_parent_console, show_error};

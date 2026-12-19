@@ -7,6 +7,7 @@ mod mounts;
 mod scheduling;
 mod shares;
 mod startup;
+mod supervising;
 mod vault_desk;
 mod vault_ui;
 
@@ -26,6 +27,7 @@ use launchdeck_log::crash::{self, CrashContext};
 use launchdeck_log::{Category, LogConfig, LogHandle, Redactor};
 use launchdeck_platform_win::theme::{self, ThemeChoice};
 use launchdeck_platform_win::tray::{self, TrayOptions, UiEvent};
+use launchdeck_platform_win::watch::Heartbeat;
 use tracing_subscriber::filter::LevelFilter;
 use vault_ui::{LockReason, VaultUi};
 
@@ -62,8 +64,14 @@ fn main() -> ExitCode {
             launchdeck_platform_win::attach_parent_console();
             self_test(cli.data_dir)
         }
-        Mode::Default | Mode::Agent => agent(cli.data_dir, false),
-        Mode::Autostart => agent(cli.data_dir, true),
+        Mode::Default => supervising::run(cli.data_dir, false, cli.safe_mode),
+        Mode::Autostart => supervising::run(cli.data_dir, true, cli.safe_mode),
+        Mode::Agent => agent(AgentArgs {
+            data_dir: cli.data_dir,
+            safe_mode: cli.safe_mode,
+            heartbeat: cli.heartbeat,
+            restarted: cli.restarted,
+        }),
         #[cfg(debug_assertions)]
         Mode::DebugPanic => debug_panic(cli.data_dir),
     }
@@ -89,6 +97,12 @@ struct Leaving {
 }
 
 impl Leaving {
+    /// Leaving safe mode: the normal agent goes on from here, so nothing is
+    /// dismounted and the journal stays as it is.
+    fn skip(&self) {
+        self.done.set(true);
+    }
+
     fn leave(&self) {
         if self.done.replace(true) {
             return;
@@ -102,48 +116,125 @@ impl Leaving {
     }
 }
 
+/// How the agent was started.
+struct AgentArgs {
+    data_dir: Option<PathBuf>,
+    safe_mode: bool,
+    /// The supervisor's pipe, when a supervisor started it.
+    heartbeat: Option<String>,
+    /// The supervisor started it again after a problem.
+    restarted: bool,
+}
+
+/// Tells the supervisor, if there is one, that the agent ends on purpose:
+/// on every way out of `agent` but a panic, which is a crash.
+struct Farewell(Option<Heartbeat>);
+
+impl Farewell {
+    /// A beat between slow steps of the start, before the tray's timer runs
+    /// (a failure shows later, as `SupervisorGone`).
+    fn beat(&mut self) {
+        if let Some(heartbeat) = &mut self.0 {
+            heartbeat.beat();
+        }
+    }
+
+    /// Says it now: before an error box, which may stay up for longer than
+    /// the supervisor waits for a heartbeat.
+    fn say(&mut self) {
+        if let Some(heartbeat) = self.0.take() {
+            heartbeat.last(launchdeck_supervisor::wire::STOPPING);
+        }
+    }
+}
+
+impl Drop for Farewell {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.say();
+        }
+    }
+}
+
 /// The agent: it sits in the tray until Exit (DESIGN §3, §5.5).
-/// `at_logon`: Windows started it, so it waits for the start delay first.
-fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
-    let report = |text: &str| {
+fn agent(args: AgentArgs) -> ExitCode {
+    let report = |farewell: &mut Farewell, text: &str| {
+        farewell.say();
         if launchdeck_platform_win::attach_parent_console() {
             eprintln!("{text}");
         } else {
             launchdeck_platform_win::show_error(TITLE, text);
         }
     };
-    // One instance per session: a second launch hands over and exits.
-    let _instance = match launchdeck_platform_win::claim_single_instance(
-        launchdeck_platform_win::INSTANCE_MUTEX,
-    ) {
-        Ok(Some(guard)) => guard,
-        Ok(None) => {
-            launchdeck_platform_win::tray::hand_over_to_running_instance();
-            return ExitCode::SUCCESS;
-        }
-        Err(e) => {
-            report(&format!(
-                "Launch Deck couldn't check for a running copy: {e}"
-            ));
-            return ExitCode::FAILURE;
+    let AgentArgs {
+        data_dir: data_dir_arg,
+        safe_mode,
+        heartbeat,
+        restarted,
+    } = args;
+    let supervised = heartbeat.is_some();
+    // First, so that every way out below says it was on purpose.
+    let mut farewell = match heartbeat {
+        None => Farewell(None),
+        Some(name) => match Heartbeat::connect(&name, launchdeck_supervisor::wire::BEAT) {
+            Ok(h) => Farewell(Some(h)),
+            Err(e) => {
+                report(
+                    &mut Farewell(None),
+                    &format!("Launch Deck couldn't reach its supervisor: {e}"),
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    // One instance per session: a second launch hands over and exits. A
+    // supervisor holds the mutex for the agent it started.
+    let instance = if supervised {
+        None
+    } else {
+        match launchdeck_platform_win::claim_single_instance(
+            launchdeck_platform_win::INSTANCE_MUTEX,
+        ) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
+                launchdeck_platform_win::tray::hand_over_to_running_instance();
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                report(
+                    &mut farewell,
+                    &format!("Launch Deck couldn't check for a running copy: {e}"),
+                );
+                return ExitCode::FAILURE;
+            }
         }
     };
     // As the Run value must name it: whole, since Windows starts it elsewhere.
     let named_data_dir = data_dir_arg
         .as_deref()
         .map(|dir| std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()));
-    let started = match start(data_dir_arg) {
+    let mut started = match start(data_dir_arg) {
         Ok(s) => s,
         Err(e) => {
-            report(&format!("{e:#}"));
+            report(&mut farewell, &format!("{e:#}"));
             return ExitCode::FAILURE;
         }
     };
     tracing::info!(
-        "agent started, version {}, data folder {}, {} jobs",
+        "agent started, version {}, data folder {}, {} jobs{}{}",
         env!("CARGO_PKG_VERSION"),
         started.dd.root().display(),
-        started.jobs.jobs.len()
+        started.jobs.jobs.len(),
+        if supervised {
+            ", watched by the supervisor"
+        } else {
+            ", with no supervisor"
+        },
+        if safe_mode {
+            ", in safe mode: only manual runs"
+        } else {
+            ""
+        }
     );
     let general = started.config.general;
     startup::keep_run_value(
@@ -152,17 +243,13 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
         named_data_dir.as_deref(),
         &launchdeck_platform_win::autostart::RunKey::real(),
     );
-    if at_logon && !general.start_delay.is_zero() {
-        tracing::info!(
-            "started by Windows at logon; waiting {} before anything else",
-            launchdeck_core::duration::show(general.start_delay)
-        );
-        // Nothing is running yet: no icon, no scheduler, nothing to block.
-        std::thread::sleep(general.start_delay);
-    }
-    let options = TrayOptions {
+    let mut options = TrayOptions {
         tooltip: TITLE.to_string(),
         state_file: started.dd.join("state").join("tray-window.txt"),
+        // Handed over at the last moment, so every error before then is
+        // said to the supervisor first.
+        heartbeat: None,
+        safe_mode,
     };
     // Before the first window, so the vault windows are sharp at any scale.
     tray::set_dpi_aware();
@@ -191,15 +278,43 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
             .map(|j| (j.id.clone(), j.name.clone()))
             .collect::<Vec<_>>(),
     );
-    let history = match start_history(&started) {
+    farewell.beat();
+    let (history, cut_off) = match start_history(&started, safe_mode) {
         Ok(h) => h,
         Err(e) => {
             tracing::error!("the run history can't be used: {e:#}");
             started.log.flush(Duration::from_secs(5));
-            report(&format!("Launch Deck can't use its run history. {e:#}"));
+            report(
+                &mut farewell,
+                &format!("Launch Deck can't use its run history. {e:#}"),
+            );
             return ExitCode::FAILURE;
         }
     };
+    farewell.beat();
+    // What the user is told once the icon is up (docs/specs/supervisor.md §4.5).
+    let mut notice = restarted.then(|| {
+        let names: Vec<&str> = cut_off
+            .iter()
+            .map(|id| {
+                started
+                    .jobs
+                    .jobs
+                    .iter()
+                    .find(|j| &j.id == id)
+                    .map_or(id.as_str(), |j| j.name.as_str())
+            })
+            .collect();
+        notice_text(safe_mode, &names, started.config.recovery)
+    });
+    if safe_mode {
+        // Only manual runs: no trigger fires, so no startup sequence and no
+        // catch-up runs either. The history kept the scheduled jobs'
+        // baselines above, so what is missed meanwhile is caught up later.
+        for job in &mut started.jobs.jobs {
+            job.triggers.clear();
+        }
+    }
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
     // For Exit, when no VeraCrypt is installed: a job's portable copy.
     let portable_veracrypt = started.jobs.jobs.iter().find_map(|j| match &j.work {
@@ -217,6 +332,7 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
         state_dir: started.dd.join("state"),
         done: std::cell::Cell::new(false),
     });
+    farewell.beat();
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
         tokens,
@@ -228,7 +344,10 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
     ) {
         Ok(s) => s,
         Err(e) => {
-            report(&format!("Launch Deck couldn't start its scheduler: {e}"));
+            report(
+                &mut farewell,
+                &format!("Launch Deck couldn't start its scheduler: {e}"),
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -236,17 +355,34 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
     let at_session_end = std::rc::Rc::clone(&leaving);
     let log = std::rc::Rc::new(started.log);
     let log_at_session_end = std::rc::Rc::clone(&log);
+    let at_leave_safe_mode = std::rc::Rc::clone(&leaving);
+    options.heartbeat = farewell.0.take();
+    // Held for the agent by the supervisor, or by the agent itself, until
+    // the agent has left (dismounts included).
+    let instance = std::rc::Rc::new(std::cell::RefCell::new(instance));
+    let at_supervisor_gone = std::rc::Rc::clone(&instance);
     let result = tray::run(options, move |event, ui| {
         if matches!(event, UiEvent::SessionEnding) {
             // Windows ends the process when this returns: stop every run,
             // then do what Exit does (question 57).
             tracing::info!("Windows is ending the session");
+            // Dismounting may take longer than the hang time.
+            tray::end_heartbeat(launchdeck_supervisor::wire::STOPPING);
             drop(scheduling.take());
             at_session_end.leave();
             tracing::info!("agent stopped with the session");
             // Nothing after this handler runs: what was just logged, a
             // volume left mounted among it, is written now or never.
             log_at_session_end.flush(Duration::from_secs(3));
+            return;
+        }
+        if matches!(event, UiEvent::LeaveSafeMode) {
+            tracing::info!("leave safe mode chosen: a normal agent takes over");
+            // Leaving safe mode is a restart, not an Exit. A start without a
+            // supervisor has nobody to start the next agent: it just ends.
+            tray::end_heartbeat(launchdeck_supervisor::wire::LEAVE_SAFE_MODE);
+            drop(scheduling.take());
+            at_leave_safe_mode.skip();
             return;
         }
         // After the session's end nothing runs any more.
@@ -262,7 +398,36 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
                 if let Some(jobs) = menu_jobs.take() {
                     ui.set_jobs(jobs);
                 }
+                if let Some((title, text)) = notice.take() {
+                    ui.notify(title, &text);
+                }
                 vault.ready(ui);
+            }
+            UiEvent::SupervisorGone => {
+                tracing::warn!(
+                    "the supervisor is gone: nothing will start Launch Deck again if it stops. Exit and start it again to be watched."
+                );
+                // The supervisor held the single-instance mutex: without it a
+                // new start would run a second agent beside this one.
+                let mut held = at_supervisor_gone.borrow_mut();
+                if held.is_none() {
+                    match launchdeck_platform_win::claim_single_instance(
+                        launchdeck_platform_win::INSTANCE_MUTEX,
+                    ) {
+                        Ok(Some(guard)) => *held = Some(guard),
+                        Ok(None) => tracing::warn!(
+                            "another Launch Deck started meanwhile and holds the single-instance mutex"
+                        ),
+                        Err(e) => {
+                            tracing::warn!("the single-instance mutex couldn't be taken: {e}")
+                        }
+                    }
+                }
+            }
+            UiEvent::Exit => {
+                tracing::info!("exit chosen");
+                // Dismounting may take longer than the hang time.
+                tray::end_heartbeat(launchdeck_supervisor::wire::STOPPING);
             }
             UiEvent::RunJob(id) => {
                 tracing::info!("run job chosen in the tray: '{id}'");
@@ -301,6 +466,7 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
     }
     tracing::info!("agent stopped");
     log.flush(Duration::from_secs(5));
+    drop(instance);
     if result.is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -308,9 +474,56 @@ fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
     }
 }
 
+/// What the agent says once its icon is up after a restart: a title and a
+/// text (docs/specs/supervisor.md §4.5). `cut_off`: the names of the jobs
+/// that were running at the crash.
+fn notice_text(
+    safe_mode: bool,
+    cut_off: &[&str],
+    recovery: launchdeck_core::config::RecoverySettings,
+) -> (&'static str, String) {
+    // A balloon holds 255 characters: the instructions after the names must
+    // still fit.
+    const SHOWN: usize = 3;
+    let mut names: Vec<String> = cut_off
+        .iter()
+        .take(SHOWN)
+        .map(|name| tray::shorten_middle(name, 32))
+        .collect();
+    if cut_off.len() > SHOWN {
+        names.push(format!("{} more", cut_off.len() - SHOWN));
+    }
+    let running = match names.as_slice() {
+        [] => String::new(),
+        names => format!(" Running when it stopped: {}.", names.join(", ")),
+    };
+    if safe_mode {
+        (
+            "Launch Deck is in safe mode",
+            format!(
+                "It stopped {} times within {}, so nothing runs unless you start it.{running} Choose Leave Safe Mode in the tray menu to start normally.",
+                recovery.max_restarts,
+                launchdeck_core::duration::show(recovery.crash_window)
+            ),
+        )
+    } else {
+        (
+            "Launch Deck restarted",
+            format!(
+                "It stopped after a problem and was started again.{running} The crash report is in its crash folder."
+            ),
+        )
+    }
+}
+
 /// Opens `state\launchdeck.db`, says what it found, and starts the `history`
-/// thread (docs/specs/history.md §5.3, §6).
-fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
+/// thread (docs/specs/history.md §5.3, §6). Also returns the ids of the jobs
+/// whose runs the last stop cut off. In safe mode the startup journal is
+/// left as it is: no startup job runs, and a normal start goes on from it.
+fn start_history(
+    started: &Started,
+    safe_mode: bool,
+) -> anyhow::Result<(scheduling::HistoryPart, Vec<String>)> {
     let now = jiff::Timestamp::now();
     let scheduled: Vec<&str> = started
         .jobs
@@ -346,7 +559,11 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
         );
     }
     let (db, since, mounts) = (begun.db, begun.since, begun.mounts);
-    let (journal, startup) = startup::begin(&started.dd.join("state"), &started.jobs);
+    let (journal, startup) = if safe_mode {
+        (None, launchdeck_core::scheduler::Startup::default())
+    } else {
+        startup::begin(&started.dd.join("state"), &started.jobs)
+    };
     let on_error = |e, lost| {
         if lost == 0 {
             tracing::error!("old runs couldn't be removed from the run history: {e}");
@@ -370,13 +587,16 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
         |e| tracing::error!("{e}. After a crash the startup jobs would run again."),
     )
     .context("Couldn't start the history thread")?;
-    Ok(scheduling::HistoryPart {
-        history,
-        since,
-        mounts,
-        redactor: redactor(&started.exe, &started.dd, &started.config),
-        startup,
-    })
+    Ok((
+        scheduling::HistoryPart {
+            history,
+            since,
+            mounts,
+            redactor: redactor(&started.exe, &started.dd, &started.config),
+            startup,
+        },
+        begun.interrupted_jobs,
+    ))
 }
 
 fn ui_event_text(event: &UiEvent) -> &'static str {
@@ -393,6 +613,8 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::ClockChanged => "the clock or the time zone changed",
         UiEvent::Exit => "exit chosen",
         UiEvent::SessionEnding => "Windows is ending the session",
+        UiEvent::LeaveSafeMode => "leave safe mode chosen",
+        UiEvent::SupervisorGone => "the supervisor is gone",
         UiEvent::Ready
         | UiEvent::RunJob(_)
         | UiEvent::UnlockVault

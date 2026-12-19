@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **The supervisor** (FEAT-0030): `LaunchDeck.exe` with no option now starts the agent and watches it. After a crash, or 30 s without a heartbeat, it writes a crash report and starts the agent again after 1, 2, 5, 10, then 30 s, and the startup sequence goes on where it stopped. `--agent` is the agent alone, for debugging (ADR-036, question 60)
+- **Safe mode** (FEAT-0030): three crashes within two minutes start Launch Deck in safe mode, where nothing runs unless you start it. The tray icon carries a badge, a notice names the jobs that were running, and **Leave Safe Mode** in the tray menu starts it normally. `--safe-mode` starts in it (questions 61–63)
+- A balloon says when Launch Deck was restarted after a problem, at most once in 10 minutes (FEAT-0030)
+- `[recovery]` in `config.toml`: `max_restarts`, `crash_window`, `hang_timeout`, checked and named when wrong (FEAT-0030)
+- The start delay at logon is now waited by the supervisor, before the agent starts (FEAT-0030)
 - **The startup sequence** (FEAT-0029): jobs with `at_startup` now run when Launch Deck starts, in the order their dependencies need, before the catch-up runs for missed schedules. Every start runs them, by Windows or by hand (question 56)
 - **Start with Windows** (FEAT-0029): `[general] start_with_windows = true` keeps one `Run` value that starts Launch Deck at logon after `start_delay` (10 s). It is fixed when the folder moves and removed when the option is turned off; another copy's value is left alone (question 58). A warning is logged while the entry is disabled in Task Manager
 - After a crash, the next start in the same Windows logon goes on with the startup jobs that weren't done, from `state\startup-journal.toml`, and doesn't run the finished ones again (FEAT-0029, ADR-035)

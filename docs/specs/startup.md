@@ -61,10 +61,11 @@ At every start the `Run` value is made to match `start_with_windows`:
 
 ### 4.2 A start by Windows
 
-`--autostart` is the agent, after waiting `start_delay` (default 10 s, `0s`
-for none). During the wait there is no tray icon and nothing runs. A copy
-started by hand meanwhile finds the first one already there and exits; the
-first has no window yet to bring forward.
+`--autostart` is the supervisor, after waiting `start_delay` (default 10 s,
+`0s` for none); it then starts the agent ([supervisor.md](supervisor.md)).
+During the wait there is no tray icon and nothing runs. A copy started by
+hand meanwhile finds the first one already there and exits; the first has
+no window yet to bring forward.
 
 ### 4.3 The startup sequence
 
@@ -187,8 +188,8 @@ doesn't know, naming it.
   catch-up runs of jobs that need no vault?
 - If the tray's menu is open when Windows ends the session, the end-of-
   session work waits for the menu to close and Windows may not wait for it.
-- Until the supervisor (FEAT-0030) nothing restarts a crashed agent; going
-  on from the journal happens when the user starts it again.
+- In safe mode no startup job runs and the journal is left as it is
+  ([supervisor.md §4.4](supervisor.md)).
 - The startup step "the digest is shown if due" (DESIGN §12.1) belongs to
   the digest's own item.
 

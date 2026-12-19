@@ -22,6 +22,7 @@ launchdeck-core = { path = "../../crates/launchdeck-core" }
 launchdeck-log = { path = "../../crates/launchdeck-log" }
 launchdeck-macro = { path = "../../crates/launchdeck-macro" }
 launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
+launchdeck-supervisor = { path = "../../crates/launchdeck-supervisor" }
 launchdeck-vault = { path = "../../crates/launchdeck-vault" }
 secrecy = "0.10"
 tracing = { version = "0.1", default-features = false, features = ["std"] }

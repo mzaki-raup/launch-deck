@@ -45,6 +45,8 @@ pub struct Config {
     pub history: HistorySettings,
     #[serde(default)]
     pub general: GeneralSettings,
+    #[serde(default)]
+    pub recovery: RecoverySettings,
 }
 
 impl Default for Config {
@@ -57,6 +59,7 @@ impl Default for Config {
             retry: RetrySettings::default(),
             history: HistorySettings::default(),
             general: GeneralSettings::default(),
+            recovery: RecoverySettings::default(),
         }
     }
 }
@@ -89,6 +92,45 @@ impl Default for GeneralSettings {
 
 fn default_start_delay() -> std::time::Duration {
     std::time::Duration::from_secs(10)
+}
+
+/// `[recovery]` (DESIGN §10.3, §12.3; docs/specs/supervisor.md §5): when
+/// the supervisor starts the agent in safe mode, and when it calls it hung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverySettings {
+    /// This many crashes within `crash_window` mean safe mode: 1 to 100.
+    #[serde(default = "default_max_restarts")]
+    pub max_restarts: u32,
+    /// 10 seconds to a day.
+    #[serde(default = "default_crash_window", deserialize_with = "duration_field")]
+    pub crash_window: std::time::Duration,
+    /// No heartbeat for this long is a hang: 15 seconds to an hour, three
+    /// heartbeats at least.
+    #[serde(default = "default_hang_timeout", deserialize_with = "duration_field")]
+    pub hang_timeout: std::time::Duration,
+}
+
+impl Default for RecoverySettings {
+    fn default() -> Self {
+        Self {
+            max_restarts: default_max_restarts(),
+            crash_window: default_crash_window(),
+            hang_timeout: default_hang_timeout(),
+        }
+    }
+}
+
+fn default_max_restarts() -> u32 {
+    3
+}
+
+fn default_crash_window() -> std::time::Duration {
+    std::time::Duration::from_secs(120)
+}
+
+fn default_hang_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(30)
 }
 
 /// `[history]` (DESIGN §13.2; docs/specs/history.md §5.1).
@@ -283,6 +325,26 @@ pub fn parse(text: &str, shown: &str) -> Result<Config, ConfigError> {
             found: config.format,
         });
     }
+    let recovery = config.recovery;
+    let secs = std::time::Duration::from_secs;
+    let bad = if !(1..=100).contains(&recovery.max_restarts) {
+        Some(format!(
+            "[recovery] max_restarts is {}; it must be 1 to 100",
+            recovery.max_restarts
+        ))
+    } else if !(secs(10)..=secs(86_400)).contains(&recovery.crash_window) {
+        Some("[recovery] crash_window must be 10 seconds to a day".to_string())
+    } else if !(secs(15)..=secs(3_600)).contains(&recovery.hang_timeout) {
+        Some("[recovery] hang_timeout must be 15 seconds to an hour".to_string())
+    } else {
+        None
+    };
+    if let Some(message) = bad {
+        return Err(ConfigError::Invalid {
+            path: shown.to_string(),
+            message,
+        });
+    }
     if !(1..=3650).contains(&config.history.keep_days) {
         return Err(ConfigError::Invalid {
             path: shown.to_string(),
@@ -316,6 +378,35 @@ mod tests {
                 .general
                 .dismount_on_exit
         );
+    }
+
+    #[test]
+    fn recovery_has_the_designs_numbers_and_refuses_ones_that_cant_work() {
+        let r = Config::default().recovery;
+        assert_eq!(r.max_restarts, 3);
+        assert_eq!(r.crash_window, std::time::Duration::from_secs(120));
+        assert_eq!(r.hang_timeout, std::time::Duration::from_secs(30));
+        let set = parse(
+            "[recovery]\nmax_restarts = 5\ncrash_window = \"10m\"\nhang_timeout = \"1m\"\n",
+            "config.toml",
+        )
+        .expect("parses")
+        .recovery;
+        assert_eq!(set.max_restarts, 5);
+        assert_eq!(set.crash_window, std::time::Duration::from_secs(600));
+        assert_eq!(set.hang_timeout, std::time::Duration::from_secs(60));
+        for (text, named) in [
+            ("max_restarts = 0", "max_restarts"),
+            ("crash_window = \"5s\"", "crash_window"),
+            // Shorter than three heartbeats.
+            ("hang_timeout = \"10s\"", "hang_timeout"),
+            ("restarts = 3", "restarts"),
+        ] {
+            let e = parse(&format!("[recovery]\n{text}\n"), "config.toml")
+                .expect_err("refused")
+                .to_string();
+            assert!(e.contains(named), "{text}: {e}");
+        }
     }
 
     #[test]

@@ -22,7 +22,8 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_OUTBOUND, WriteFile,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES,
+    PIPE_ACCESS_OUTBOUND, WriteFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
@@ -47,7 +48,7 @@ pub struct Served {
 pub struct KeyPipeError(String);
 
 /// A handle closed when dropped.
-struct Owned(HANDLE);
+pub(crate) struct Owned(pub(crate) HANDLE);
 
 // SAFETY: a pipe or event handle may be used from any thread; it is closed
 // once, by the one owner.
@@ -63,7 +64,7 @@ impl Drop for Owned {
     }
 }
 
-fn event() -> windows::core::Result<Owned> {
+pub(crate) fn event() -> windows::core::Result<Owned> {
     // SAFETY: no security attributes and no name; manual reset, so it stays
     // set; the handle is owned by the returned value.
     unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map(Owned)
@@ -83,58 +84,9 @@ impl KeyPipe {
     /// until [`KeyPipe::expect`] names the process.
     pub fn serve(key: SecretSlice<u8>) -> Result<Self, KeyPipeError> {
         let fail = |e: windows::core::Error| KeyPipeError(e.message());
-        let mut random = [0u8; 16];
-        // SAFETY: fills the buffer from the system's random generator.
-        unsafe { BCryptGenRandom(None, &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
-            .ok()
-            .map_err(fail)?;
-        let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let path = format!(r"\\.\pipe\LaunchDeck-{hex}");
-
-        let sid = crate::dpapi::user_sid().map_err(|e| KeyPipeError(e.to_string()))?;
-        // Protected, with one entry: everything for the current user and
-        // nothing for anyone else.
-        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: a NUL-terminated SDDL string; Windows allocates the
-        // descriptor, freed below.
-        unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &sddl,
-                SDDL_REVISION_1,
-                &mut descriptor,
-                None,
-            )
-        }
-        .map_err(fail)?;
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: false.into(),
-        };
         let buffer = u32::try_from(key.expose_secret().len()).unwrap_or(u32::MAX);
-        // SAFETY: a NUL-terminated name and security attributes that live
-        // for the call. One instance, first instance only: a pipe of this
-        // name made by anyone else makes this fail instead of joining it.
-        let pipe = unsafe {
-            CreateNamedPipeW(
-                &HSTRING::from(path.as_str()),
-                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                buffer,
-                0,
-                0,
-                Some(&attributes),
-            )
-        };
-        // SAFETY: freeing the descriptor Windows allocated above; the pipe
-        // has its own copy.
-        unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
-        if pipe.is_invalid() {
-            return Err(fail(windows::core::Error::from_thread()));
-        }
-        let pipe = Owned(pipe);
+        let (path, pipe) =
+            private_pipe("LaunchDeck-", PIPE_ACCESS_OUTBOUND, buffer, 0).map_err(KeyPipeError)?;
 
         let stop = Arc::new(event().map_err(fail)?);
         let expected = Arc::new(AtomicU32::new(0));
@@ -184,6 +136,71 @@ impl Drop for KeyPipe {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// Makes a pipe with a random name that starts with `prefix`: one
+/// instance, first instance only (a pipe of that name made by anyone else
+/// makes this fail instead of joining it), overlapped, local clients only,
+/// and a DACL that lets the current user in and nobody else. The handle
+/// isn't inherited by children. Returns the pipe's path and its handle; an
+/// error names the step.
+pub(crate) fn private_pipe(
+    prefix: &str,
+    access: FILE_FLAGS_AND_ATTRIBUTES,
+    out_buffer: u32,
+    in_buffer: u32,
+) -> Result<(String, Owned), String> {
+    let fail = |e: windows::core::Error| e.message();
+    let mut random = [0u8; 16];
+    // SAFETY: fills the buffer from the system's random generator.
+    unsafe { BCryptGenRandom(None, &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
+        .ok()
+        .map_err(fail)?;
+    let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let path = format!(r"\\.\pipe\{prefix}{hex}");
+
+    let sid = crate::dpapi::user_sid().map_err(|e| e.to_string())?;
+    // Protected, with one entry: everything for the current user and
+    // nothing for anyone else.
+    let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: a NUL-terminated SDDL string; Windows allocates the
+    // descriptor, freed below.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &sddl,
+            SDDL_REVISION_1,
+            &mut descriptor,
+            None,
+        )
+    }
+    .map_err(fail)?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: false.into(),
+    };
+    // SAFETY: a NUL-terminated name and security attributes that live for
+    // the call.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            &HSTRING::from(path.as_str()),
+            access | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            out_buffer,
+            in_buffer,
+            0,
+            Some(&attributes),
+        )
+    };
+    // SAFETY: freeing the descriptor Windows allocated above; the pipe has
+    // its own copy.
+    unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    if pipe.is_invalid() {
+        return Err(fail(windows::core::Error::from_thread()));
+    }
+    Ok((path, Owned(pipe)))
 }
 
 /// Waits for an overlapped operation on `pipe`, or for `stop`. `None`:

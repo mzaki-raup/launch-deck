@@ -36,7 +36,7 @@ Cargo workspace builds, but the app does nothing useful yet. What is planned, an
   set.
 - **Logs by category, a run history, and a daily notice** listing what failed
   today and yesterday, by job type.
-- **A supervisor** that restarts Launch Deck after a crash and finishes any
+- **A supervisor** that restarts Launch Deck after a crash or a hang, falls back to a safe mode after a crash loop, and finishes any
   startup step that hadn't completed, without mounting anything twice.
 
 ## Portable

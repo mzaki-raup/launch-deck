@@ -184,6 +184,8 @@ pub struct Begun {
     pub set_aside: Option<PathBuf>,
     /// Runs a crash or a kill cut off, now failures.
     pub interrupted: usize,
+    /// The jobs of those runs, by id, each once.
+    pub interrupted_jobs: Vec<String>,
     /// Since when each scheduled job's times count as missed.
     pub since: HashMap<String, Timestamp>,
     /// The volume each mount job mounted last.
@@ -244,6 +246,7 @@ impl Db {
 
     fn begin_once(state_dir: &Path, jobs: &[&str], now: Timestamp) -> Result<Begun, HistoryError> {
         let Opened { mut db, was } = Self::open(state_dir)?;
+        let interrupted_jobs = db.unfinished_jobs()?;
         let interrupted = db.fail_interrupted()?;
         let since = db.baselines(jobs, now)?;
         let mounts = db.mounts()?;
@@ -252,6 +255,7 @@ impl Db {
             was,
             set_aside: None,
             interrupted,
+            interrupted_jobs,
             since,
             mounts,
         })
@@ -356,6 +360,19 @@ impl Db {
             [INTERRUPTED],
         );
         result.map_err(|e| self.fail(e))
+    }
+
+    /// The jobs whose runs have no outcome, by id, each once, in the order
+    /// they started: what was going when Launch Deck last stopped.
+    pub fn unfinished_jobs(&self) -> Result<Vec<String>, HistoryError> {
+        let read = || -> rusqlite::Result<Vec<String>> {
+            let mut query = self.conn.prepare(
+                "SELECT job_id FROM runs WHERE outcome IS NULL \
+                 GROUP BY job_id ORDER BY MIN(started_at)",
+            )?;
+            query.query_map([], |r| r.get::<_, String>(0))?.collect()
+        };
+        read().map_err(|e| self.fail(e))
     }
 
     fn fail(&self, source: rusqlite::Error) -> HistoryError {
@@ -1039,6 +1056,38 @@ mod tests {
         let skipped = rows.iter().find(|r| r.job_id == "j-2").expect("there");
         assert_eq!(skipped.outcome.as_deref(), Some("skipped"));
         assert_eq!(skipped.ended_at, Some(skipped.started_at));
+    }
+
+    #[test]
+    fn the_start_names_the_jobs_a_crash_cut_off_once_each() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut db = open(dir.path(), at(0)).db;
+        let started = |key, job: &str, attempt_no, t| Record::Started {
+            key,
+            attempt: attempt(job, TriggerKind::Schedule, attempt_no),
+            at: at(t),
+        };
+        db.store(
+            &[
+                started(1, "j-late", 1, 9),
+                started(2, "j-early", 1, 5),
+                started(3, "j-late", 2, 12),
+            ],
+            90,
+        )
+        .expect("writes");
+        drop(db);
+        let begun = Db::begin(dir.path(), &[], at(100)).expect("begins");
+        assert_eq!(begun.interrupted_jobs, ["j-early", "j-late"]);
+        assert_eq!(begun.interrupted, 3);
+        // Named before they were settled; a second start finds none.
+        drop(begun);
+        assert!(
+            Db::begin(dir.path(), &[], at(200))
+                .expect("begins")
+                .interrupted_jobs
+                .is_empty()
+        );
     }
 
     #[test]

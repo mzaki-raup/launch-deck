@@ -1,17 +1,20 @@
 //! The command line (DESIGN §3). M0 has `--data-dir`, `--agent`,
-//! `--version`, `--help` and `--self-test`, and M1 adds `--autostart`; the
-//! other roles arrive with the milestone that builds them. An unknown option is named, never ignored.
+//! `--version`, `--help` and `--self-test`, and M1 adds `--autostart`,
+//! `--safe-mode`, and the two options only the supervisor gives the agent,
+//! `--heartbeat` and `--restarted`; the other roles arrive with the
+//! milestone that builds them. An unknown option is named, never ignored.
 
 use std::path::PathBuf;
 
 /// What this run does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// No mode flag. The supervisor arrives in M1; until then a plain run is
-    /// the agent.
+    /// No mode flag: the supervisor, which starts the agent and watches it
+    /// (DESIGN §12.2).
     Default,
+    /// The agent on its own, or as started by the supervisor.
     Agent,
-    /// Started by Windows at logon: the agent, after the start delay.
+    /// Started by Windows at logon: the supervisor, after the start delay.
     Autostart,
     Version,
     Help,
@@ -26,14 +29,22 @@ pub enum Mode {
 pub struct Cli {
     pub mode: Mode,
     pub data_dir: Option<PathBuf>,
+    /// Only manual runs (DESIGN §12.3).
+    pub safe_mode: bool,
+    /// The supervisor's pipe: given by the supervisor to the agent it starts.
+    pub heartbeat: Option<String>,
+    /// The supervisor started this agent again after a problem, and the user
+    /// is to be told.
+    pub restarted: bool,
 }
 
 pub const USAGE: &str = "\
 Usage: LaunchDeck.exe [option] [--data-dir <folder>]
 
-  (none)               Start Launch Deck in the tray
-  --agent              The same, without a supervisor (the supervisor arrives in M1)
-  --autostart          The same, after the start delay; what Start with Windows runs
+  (none)               Start Launch Deck in the tray, restarted if it crashes
+  --agent              The tray on its own, with nothing to restart it (for debugging)
+  --autostart          As (none), after the start delay; what Start with Windows runs
+  --safe-mode          With (none) or --agent: nothing runs unless you start it
   --self-test          Check the data folder, the config and logging; no window
   --version            Print the version
   --help               Print this help
@@ -48,6 +59,9 @@ where
 {
     let mut mode = None;
     let mut data_dir = None;
+    let mut safe_mode = false;
+    let mut heartbeat = None;
+    let mut restarted = false;
     let mut args = args.into_iter().map(Into::into);
     while let Some(arg) = args.next() {
         let next_mode = match arg.as_str() {
@@ -58,6 +72,22 @@ where
             "--self-test" => Mode::SelfTest,
             #[cfg(debug_assertions)]
             "--debug-panic" => Mode::DebugPanic,
+            "--safe-mode" => {
+                safe_mode = true;
+                continue;
+            }
+            "--restarted" => {
+                restarted = true;
+                continue;
+            }
+            "--heartbeat" => {
+                let value = args
+                    .next()
+                    .filter(|v| !v.is_empty() && !v.starts_with("--"))
+                    .ok_or("--heartbeat needs a pipe after it")?;
+                heartbeat = Some(value);
+                continue;
+            }
             "--data-dir" => {
                 let value = args
                     .next()
@@ -77,9 +107,21 @@ where
             ));
         }
     }
+    let mode = mode.unwrap_or(Mode::Default);
+    if safe_mode && !matches!(mode, Mode::Default | Mode::Agent | Mode::Autostart) {
+        return Err(format!("--safe-mode can't be used with {}", flag(mode)));
+    }
+    if (heartbeat.is_some() || restarted) && mode != Mode::Agent {
+        return Err(
+            "--heartbeat and --restarted are given by the supervisor to --agent only".into(),
+        );
+    }
     Ok(Cli {
-        mode: mode.unwrap_or(Mode::Default),
+        mode,
         data_dir,
+        safe_mode,
+        heartbeat,
+        restarted,
     })
 }
 
@@ -122,6 +164,42 @@ mod tests {
         let cli = ok(&["--data-dir", r"D:\x", "--self-test"]);
         assert_eq!(cli.mode, Mode::SelfTest);
         assert_eq!(cli.data_dir, Some(PathBuf::from(r"D:\x")));
+    }
+
+    #[test]
+    fn safe_mode_and_what_the_supervisor_gives_the_agent() {
+        assert!(ok(&["--safe-mode"]).safe_mode);
+        assert_eq!(ok(&["--safe-mode"]).mode, Mode::Default);
+        assert!(ok(&["--agent", "--safe-mode"]).safe_mode);
+        assert!(!ok(&["--agent"]).safe_mode);
+        // As the supervisor starts it.
+        let agent = ok(&[
+            "--agent",
+            "--data-dir",
+            r"E:\d",
+            "--safe-mode",
+            "--restarted",
+            "--heartbeat",
+            r"\\.\pipe\LaunchDeck-heartbeat-00",
+        ]);
+        assert_eq!(agent.mode, Mode::Agent);
+        assert!(agent.safe_mode && agent.restarted);
+        assert_eq!(
+            agent.heartbeat.as_deref(),
+            Some(r"\\.\pipe\LaunchDeck-heartbeat-00")
+        );
+        assert_eq!(
+            err(&["--self-test", "--safe-mode"]),
+            "--safe-mode can't be used with --self-test"
+        );
+        assert_eq!(
+            err(&["--heartbeat", "p"]),
+            "--heartbeat and --restarted are given by the supervisor to --agent only"
+        );
+        assert_eq!(
+            err(&["--agent", "--heartbeat"]),
+            "--heartbeat needs a pipe after it"
+        );
     }
 
     #[test]

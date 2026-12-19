@@ -579,19 +579,20 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - **Known and left:** `WM_ENDSESSION` while the tray menu is open is handled only after the menu closes (spec §10); question 59 (a startup job waiting for the vault holds back every catch-up run).
 
 ### FEAT-0030 · The supervisor: heartbeat, restart with backoff, safe mode
-- **State:** Pending · **Spec:** docs/DESIGN.md §12 · ADR-002, ADR-011 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/specs/supervisor.md · docs/DESIGN.md §12 · ADR-002, ADR-011, ADR-036 · ROADMAP Q60–Q63 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0029
-- [ ] `launchdeck-supervisor` joins the workspace; `LaunchDeck.exe` with no flags spawns `--agent` and does nothing else
-- [ ] A heartbeat over the IPC pipe every 5 s; a missed heartbeat is a hang
-- [ ] Restart after a crash or hang with backoff 1, 2, 5, 10, 30 s
-- [ ] Three crashes in two minutes means safe mode, not another restart
+- [x] `launchdeck-supervisor` joins the workspace; `LaunchDeck.exe` with no flags spawns `--agent` and does nothing else
+- [x] A heartbeat every 5 s over its own pipe (question 60, ADR-036, in place of the IPC pipe); a missed heartbeat is a hang
+- [x] Restart after a crash or hang with backoff 1, 2, 5, 10, 30 s
+- [x] Three crashes in two minutes means safe mode, not another restart
 - [ ] A restart resumes from the startup journal without mounting twice
-- [ ] Crash reports under `crash/`, redacted, with no minidump; at most one restart notice per 10 minutes
-- [ ] Test: a test agent that panics, hangs and exits on command: restart, backoff, hang detection, safe mode, resume
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `--data-dir ./tmp-data` — killing the agent mid-startup restarts it and resumes; three quick crashes show the safe-mode tray state
-- [ ] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+- [x] Crash reports under `crash/`, redacted, with no minidump; at most one restart notice per 10 minutes
+- [x] Test: a test agent that panics, hangs and exits on command: restart, backoff, hang detection, safe mode, resume
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `--data-dir ./tmp-data` — killing the agent mid-startup restarts it and resumes; three quick crashes show the safe-mode tray state
+- [x] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+- **Notes:** 2026-12-19. Test: the decision logic is tested in `launchdeck-supervisor` with a scripted agent that panics (exit 101), crashes, hangs, stops on purpose and asks to leave safe mode, on a pretend clock; the app tests that a panic gets no second report; resume itself is FEAT-0029's journal, tested there, and was seen here in the running app; `watch` is tested with real `cmd` child processes that write, stay silent, or are joined by a stranger on the pipe. Gate: 320 passed, 6 ignored. App, on a scratch folder with four startup jobs: killing the agent mid-sequence restarted it after 1 s and the sequence went on with only the unfinished job; three kills within two minutes started safe mode (backoff 1, 2, 5 s; the third restart showed no notice, inside the 10-minute gap); a frozen agent (`NtSuspendProcess`) was ended after 30 s with a "stopped answering" crash report and restarted after 10 s; the owner saw the badge, the tooltip, the two menu lines, Leave Safe Mode starting a normal agent, and Exit ending both processes; no `Run` value written. **Not checked:** the resume with a mount job in the sequence ("without mounting twice") — a mount is idempotent since FEAT-0026, but no container was mounted in this check.
 
 ### FEAT-0031 · The daily error digest and per-job failure notifications
 - **State:** Pending · **Spec:** docs/DESIGN.md §13.3 · ADR-013, ADR-028 · **Milestone:** M1

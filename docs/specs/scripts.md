@@ -200,13 +200,9 @@ ends or the timeout passes.
 
 ## 10. Open questions
 
-- A detached program started while Launch Deck itself runs inside a Job
-  Object (the supervisor's, FEAT-0030, if it uses one) would be in that
-  job. To settle there.
-- A detached program inherits whatever inheritable handles the agent holds
-  when it starts (the standard library always asks for inheritance). Today
-  there are none; a pipe the supervisor hands the agent (FEAT-0030) must
-  not be inheritable.
+- Settled by FEAT-0030: the supervisor starts the agent in no Job Object,
+  and the agent's end of the heartbeat pipe isn't inheritable, so a
+  detached program holds neither ([supervisor.md §4.2](supervisor.md)).
 - Question 55: Exit while a UAC prompt is open.
 - `python.exe` on `PATH` may be the Microsoft Store's placeholder, which
   only prints a hint. It is run as found.

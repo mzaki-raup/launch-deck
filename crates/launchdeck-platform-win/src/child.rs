@@ -227,6 +227,19 @@ pub fn start_detached(spec: &ChildSpec) -> Result<u32, ChildError> {
     Ok(child.id())
 }
 
+/// Starts the agent for the supervisor (docs/specs/supervisor.md §4.2): in
+/// no Job Object, so it outlives a supervisor that is ended, with the
+/// supervisor's console and standard handles, and no timeout. The caller
+/// keeps the process, to wait for it or end it.
+pub fn start_watched(spec: &ChildSpec) -> Result<std::process::Child, ChildError> {
+    let mut command = command(spec);
+    let _one_at_a_time = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn().map_err(|source| ChildError::Start {
+        program: spec.program.display().to_string(),
+        source,
+    })
+}
+
 /// Pipe handles are inheritable from the moment the standard library makes
 /// them until the child exists. Two threads starting children at once would
 /// hand each child the other's pipes, and a run's output would then stay open
