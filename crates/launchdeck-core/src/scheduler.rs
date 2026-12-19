@@ -85,6 +85,8 @@ pub enum Event {
     DroppedWhilePaused { job_id: String, slot: Timestamp },
     /// The plan was rebuilt from the clock.
     Rebuilt(ClockMove),
+    /// Every startup job has ended for good; the catch-up runs follow.
+    StartupOver,
     /// What became of a trigger: a run to start, a retry, a blocked run.
     Run(RunEvent),
 }
@@ -180,10 +182,13 @@ impl Planner {
     /// What was missed while Launch Deck wasn't running: a job with a time
     /// after `since[its id]` and not after `now` runs once, or lets it go if
     /// its `catch_up` is `skip` (docs/specs/history.md §6.2). A job that
-    /// isn't in `since` missed nothing.
+    /// isn't in `since` missed nothing. `until`: when Launch Deck started;
+    /// the catch-up runs are spread out from `now`, which is later when the
+    /// startup sequence ran first (DESIGN §12.1).
     pub fn catch_up_since(
         &mut self,
         since: &HashMap<String, Timestamp>,
+        until: Timestamp,
         now: Timestamp,
     ) -> Vec<Event> {
         let mut events = Vec::new();
@@ -196,7 +201,7 @@ impl Planner {
                 .iter()
                 .filter(|t| t.job == index)
                 .filter_map(|t| t.schedule.next_after(from, &self.tz))
-                .filter(|slot| *slot <= now)
+                .filter(|slot| *slot <= until)
                 .min();
             let Some(slot) = slot else { continue };
             if self.jobs[index].catch_up == CatchUp::Skip {
@@ -408,6 +413,56 @@ fn pass(on_event: &mut impl FnMut(Event), events: Vec<Event>, runs: &mut Runs, n
     started.into_iter().map(Event::Run).for_each(on_event);
 }
 
+/// The startup sequence a scheduler begins with (docs/specs/startup.md).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Startup {
+    /// The jobs to trigger as `at_startup`, in `jobs.toml` order.
+    pub run: Vec<String>,
+    /// The jobs an interrupted sequence finished.
+    pub done: Vec<String>,
+}
+
+/// Hands events on, and keeps count of the startup jobs still to end.
+struct Out<F> {
+    on_event: F,
+    startup_left: Vec<String>,
+    /// While the catch-up runs are held back: the jobs a schedule fired.
+    fired_meanwhile: Option<Vec<String>>,
+}
+
+impl<F: FnMut(Event)> Out<F> {
+    fn emit(&mut self, event: Event) {
+        // How a startup job's turn ends for good: its last attempt, a
+        // block, or a trigger that started nothing.
+        let ended = match &event {
+            Event::Run(RunEvent::Ended {
+                request,
+                retry_at: None,
+                ..
+            }) if request.trigger == TriggerKind::AtStartup => Some(&request.job_id),
+            Event::Run(
+                RunEvent::Blocked {
+                    job_id, trigger, ..
+                }
+                | RunEvent::NotStarted {
+                    job_id, trigger, ..
+                }
+                | RunEvent::PendingDropped {
+                    job_id, trigger, ..
+                },
+            ) if *trigger == TriggerKind::AtStartup => Some(job_id),
+            _ => None,
+        };
+        if let Some(job_id) = ended {
+            self.startup_left.retain(|id| id != job_id);
+        }
+        if let (Event::Fired(fired), Some(meanwhile)) = (&event, &mut self.fired_meanwhile) {
+            meanwhile.push(fired.job_id.clone());
+        }
+        (self.on_event)(event);
+    }
+}
+
 /// A message to the scheduler thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -472,16 +527,37 @@ impl Scheduler {
         clock: Arc<dyn Clock>,
         delays: RetryDelays,
         since: &HashMap<String, Timestamp>,
-        mut on_event: impl FnMut(Event) + Send + 'static,
+        on_event: impl FnMut(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_with_startup(jobs, clock, delays, since, Startup::default(), on_event)
+    }
+
+    /// As [`Scheduler::start_since`], running the startup sequence first:
+    /// the `startup` jobs are triggered together, so they run in dependency
+    /// order, and the catch-up runs wait until each has ended for good.
+    /// `done` jobs count as succeeded (a resumed sequence).
+    pub fn start_with_startup(
+        jobs: &Jobs,
+        clock: Arc<dyn Clock>,
+        delays: RetryDelays,
+        since: &HashMap<String, Timestamp>,
+        startup: Startup,
+        on_event: impl FnMut(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Vec::new()),
             wake: Condvar::new(),
         });
-        let now = clock.now();
-        let mut planner = Planner::new(jobs, now, clock.time_zone());
-        let let_go = planner.catch_up_since(since, now);
+        let started = clock.now();
+        let mut planner = Planner::new(jobs, started, clock.time_zone());
         let mut runs = Runs::new(jobs, delays);
+        runs.satisfied(&startup.done);
+        let since = since.clone();
+        let mut out = Out {
+            on_event,
+            startup_left: startup.run,
+            fired_meanwhile: None,
+        };
         let thread_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("scheduler".into())
@@ -491,22 +567,53 @@ impl Scheduler {
                 // has written its report by now; end the process, so the
                 // supervisor restarts it (docs/specs/scheduler.md §8).
                 let _exit_if_panicking = ExitOnPanic;
-                planner.planned().into_iter().for_each(&mut on_event);
-                let_go.into_iter().for_each(&mut on_event);
+                planner.planned().into_iter().for_each(|e| out.emit(e));
+                // The startup sequence first; without one, the catch-up runs
+                // begin at once.
+                let mut catch_up_held = true;
+                let sequence = !out.startup_left.is_empty();
+                if sequence {
+                    out.fired_meanwhile = Some(Vec::new());
+                    let ids: Vec<String> = out.startup_left.clone();
+                    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                    let events = runs.trigger_all(&ids, TriggerKind::AtStartup, started);
+                    events.into_iter().map(Event::Run).for_each(|e| out.emit(e));
+                }
                 loop {
                     // The clock is read again on every wake, whatever woke us.
                     let now = clock.now();
+                    if catch_up_held && out.startup_left.is_empty() {
+                        catch_up_held = false;
+                        if sequence {
+                            out.emit(Event::StartupOver);
+                        }
+                        // A job that ran on time during the sequence has had
+                        // its one run for what it missed.
+                        let mut since = since.clone();
+                        for job in out.fired_meanwhile.take().unwrap_or_default() {
+                            since.remove(&job);
+                        }
+                        let let_go = planner.catch_up_since(&since, started, now);
+                        let_go.into_iter().for_each(|e| out.emit(e));
+                    }
                     // And the zone: a change Windows never announced is
                     // found at the next wake, the hourly one at the latest.
                     let tz = clock.time_zone();
                     if tz != *planner.time_zone() {
                         let events = planner.clock_moved(now, tz, ClockMove::Changed);
                         runs.clock_moved(now);
-                        pass(&mut on_event, events, &mut runs, now);
+                        pass(&mut |e| out.emit(e), events, &mut runs, now);
                     }
-                    pass(&mut on_event, planner.wake(now), &mut runs, now);
+                    pass(&mut |e| out.emit(e), planner.wake(now), &mut runs, now);
                     let retries = runs.wake(now);
-                    retries.into_iter().map(Event::Run).for_each(&mut on_event);
+                    retries
+                        .into_iter()
+                        .map(Event::Run)
+                        .for_each(|e| out.emit(e));
+                    if catch_up_held && out.startup_left.is_empty() {
+                        // The last startup job ended in this pass.
+                        continue;
+                    }
                     let next = match (planner.next_due(), runs.next_due()) {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (a, b) => a.or(b),
@@ -527,7 +634,7 @@ impl Scheduler {
                                 let now = clock.now();
                                 let events = planner.clock_moved(now, clock.time_zone(), why);
                                 runs.clock_moved(now);
-                                pass(&mut on_event, events, &mut runs, now);
+                                pass(&mut |e| out.emit(e), events, &mut runs, now);
                                 Vec::new()
                             }
                             Message::Trigger { job_id, kind } => {
@@ -540,7 +647,7 @@ impl Scheduler {
                         run_events
                             .into_iter()
                             .map(Event::Run)
-                            .for_each(&mut on_event);
+                            .for_each(|e| out.emit(e));
                     }
                 }
             })?;
@@ -1011,7 +1118,7 @@ mod tests {
             // The clock went back: nothing lies in between.
             ("ahead".to_string(), ts("2026-06-05T00:00:00Z")),
         ]);
-        let events = p.catch_up_since(&since, now);
+        let events = p.catch_up_since(&since, now, now);
         assert_eq!(
             events,
             [Event::MissedSkipped {
@@ -1026,5 +1133,266 @@ mod tests {
         );
         // Nothing else is owed; the next is tomorrow's.
         assert_eq!(p.next_due(), Some(ts("2026-06-05T09:00:00Z")));
+    }
+
+    #[test]
+    fn the_startup_sequence_runs_first_and_the_catch_up_runs_wait_for_it() {
+        // The dependent job is listed first; "late" missed its 07:00.
+        let jobs = load(&format!(
+            "{}{}{}",
+            job(
+                "second",
+                "depends_on = [\"first\"]",
+                "{ at_startup = true }"
+            ),
+            job("first", "", "{ at_startup = true }"),
+            job("late", "", "{ schedule = \"daily at 07:00\" }")
+        ));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        let since = HashMap::from([("late".to_string(), ts("2026-05-31T08:00:00Z"))]);
+        let scheduler = Scheduler::start_with_startup(
+            &jobs,
+            clock.clone(),
+            RetryDelays::default(),
+            &since,
+            Startup {
+                run: vec!["second".into(), "first".into()],
+                done: Vec::new(),
+            },
+            move |e| {
+                if !matches!(e, Event::Planned { .. }) {
+                    let _ = events.send(e);
+                }
+            },
+        )
+        .expect("the thread starts");
+        let wait = Duration::from_secs(10);
+        let next = || received.recv_timeout(wait).expect("an event");
+
+        // "first" starts; "second" waits for it, whatever the file order.
+        let mut first = None;
+        let mut waiting = false;
+        for _ in 0..2 {
+            match next() {
+                Event::Run(RunEvent::Start(r)) => first = Some(r),
+                Event::Run(RunEvent::Waiting { job_id, on }) => {
+                    assert_eq!((job_id.as_str(), on.as_str()), ("second", "first"));
+                    waiting = true;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let first = first.expect("first started");
+        assert!(waiting);
+        assert_eq!(
+            (first.job_id.as_str(), first.trigger),
+            ("first", TriggerKind::AtStartup)
+        );
+        // Nothing else while it runs: the catch-up run is held back.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(received.try_recv().is_err());
+
+        let ok = || RunOutcome::Success {
+            summary: String::new(),
+        };
+        scheduler.send(Message::RunEnded {
+            run: first.run,
+            outcome: ok(),
+        });
+        assert!(matches!(next(), Event::Run(RunEvent::Ended { .. })));
+        let Event::Run(RunEvent::Start(second)) = next() else {
+            panic!("second starts once first succeeded");
+        };
+        assert_eq!(second.job_id, "second");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(received.try_recv().is_err());
+        scheduler.send(Message::RunEnded {
+            run: second.run,
+            outcome: ok(),
+        });
+        assert!(matches!(next(), Event::Run(RunEvent::Ended { .. })));
+
+        // Only now: the sequence is over, and the missed 07:00 runs once.
+        assert_eq!(next(), Event::StartupOver);
+        match next() {
+            Event::Fired(f) => {
+                assert_eq!(f.job_id, "late");
+                assert!(f.catch_up);
+                assert_eq!(f.slot, ts("2026-06-01T07:00:00Z"));
+            }
+            other => panic!("expected the catch-up run, got {other:?}"),
+        }
+        drop(scheduler);
+    }
+
+    #[test]
+    fn a_resumed_sequence_skips_what_was_done_and_lets_it_satisfy_a_dependency() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("first", "", "{ at_startup = true }"),
+            job(
+                "second",
+                "depends_on = [\"first\"]",
+                "{ at_startup = true }"
+            ),
+        ));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        let scheduler = Scheduler::start_with_startup(
+            &jobs,
+            clock,
+            RetryDelays::default(),
+            &HashMap::new(),
+            Startup {
+                run: vec!["second".into()],
+                done: vec!["first".into()],
+            },
+            move |e| {
+                if let Event::Run(run) = e {
+                    let _ = events.send(run);
+                }
+            },
+        )
+        .expect("the thread starts");
+        // "first" is not run again, and "second" isn't blocked by it.
+        match received.recv_timeout(Duration::from_secs(10)) {
+            Ok(RunEvent::Start(r)) => assert_eq!(r.job_id, "second"),
+            other => panic!("expected second to start, got {other:?}"),
+        }
+        assert!(received.try_recv().is_err());
+        drop(scheduler);
+    }
+
+    #[test]
+    fn a_startup_job_that_fails_for_good_or_is_blocked_ends_the_sequence_too() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("first", "", "{ at_startup = true }"),
+            job(
+                "second",
+                "depends_on = [\"first\"]",
+                "{ at_startup = true }"
+            ),
+        ));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T08:00:00Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        let scheduler = Scheduler::start_with_startup(
+            &jobs,
+            clock,
+            RetryDelays::default(),
+            &HashMap::new(),
+            Startup {
+                run: vec!["first".into(), "second".into()],
+                done: Vec::new(),
+            },
+            move |e| {
+                let _ = events.send(e);
+            },
+        )
+        .expect("the thread starts");
+        let wait = Duration::from_secs(10);
+        let run = loop {
+            if let Event::Run(RunEvent::Start(r)) = received.recv_timeout(wait).expect("event") {
+                break r.run;
+            }
+        };
+        // Not retryable: "first" is over, and "second" is blocked by it.
+        scheduler.send(Message::RunEnded {
+            run,
+            outcome: RunOutcome::Failure {
+                retryable: false,
+                error: "no such interpreter".into(),
+            },
+        });
+        let mut blocked = false;
+        loop {
+            match received.recv_timeout(wait).expect("event") {
+                Event::Run(RunEvent::Blocked { job_id, .. }) => {
+                    assert_eq!(job_id, "second");
+                    blocked = true;
+                }
+                Event::StartupOver => break,
+                _ => {}
+            }
+        }
+        assert!(blocked);
+        drop(scheduler);
+    }
+
+    #[test]
+    fn a_job_that_ran_on_time_during_the_sequence_gets_no_catch_up_run() {
+        let jobs = load(&format!(
+            "{}{}",
+            job("first", "", "{ at_startup = true }"),
+            job("hourly", "", "{ schedule = \"every 1h\" }")
+        ));
+        let clock = Arc::new(TestClock {
+            now: Mutex::new(ts("2026-06-01T07:59:50Z")),
+            reads: AtomicUsize::new(0),
+        });
+        let (events, received) = mpsc::channel();
+        // It missed its times overnight.
+        let since = HashMap::from([("hourly".to_string(), ts("2026-05-31T22:30:00Z"))]);
+        let scheduler = Scheduler::start_with_startup(
+            &jobs,
+            clock.clone(),
+            RetryDelays::default(),
+            &since,
+            Startup {
+                run: vec!["first".into()],
+                done: Vec::new(),
+            },
+            move |e| {
+                if !matches!(e, Event::Planned { .. }) {
+                    let _ = events.send(e);
+                }
+            },
+        )
+        .expect("the thread starts");
+        let wait = Duration::from_secs(10);
+        let Ok(Event::Run(RunEvent::Start(first))) = received.recv_timeout(wait) else {
+            panic!("first starts");
+        };
+        // 08:00 comes while the sequence is still going: its run is on time.
+        *clock.now.lock().expect("clock") = ts("2026-06-01T08:00:00Z");
+        scheduler.send(Message::Paused(false));
+        let mut hourly = None;
+        while hourly.is_none() {
+            match received.recv_timeout(wait).expect("event") {
+                Event::Fired(f) => assert!(!f.catch_up && f.job_id == "hourly"),
+                Event::Run(RunEvent::Start(r)) => hourly = Some(r),
+                _ => {}
+            }
+        }
+        let ok = || RunOutcome::Success {
+            summary: String::new(),
+        };
+        scheduler.send(Message::RunEnded {
+            run: hourly.expect("started").run,
+            outcome: ok(),
+        });
+        scheduler.send(Message::RunEnded {
+            run: first.run,
+            outcome: ok(),
+        });
+        loop {
+            if received.recv_timeout(wait).expect("event") == Event::StartupOver {
+                break;
+            }
+        }
+        // The sequence is over, and nothing is caught up: it has just run.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(received.try_iter().all(|e| !matches!(e, Event::Fired(_))));
+        drop(scheduler);
     }
 }

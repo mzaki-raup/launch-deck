@@ -205,7 +205,7 @@ restart after a crash dismounts nothing.
 dismount_on_exit = true     # dismount every VeraCrypt volume on Exit
 ```
 
-`[general]`'s other keys (DESIGN §10.3) come with FEAT-0029.
+`[general]`'s other keys are in [startup.md §5](startup.md).
 
 ### 5.2 The state database
 
@@ -274,11 +274,9 @@ it opens nothing.
 
 ## 10. Open questions
 
-- Logoff and shutdown don't go through Exit, so nothing is dismounted then
-  (the startup and shutdown sequence is FEAT-0029).
-- `[general]` doesn't refuse keys it doesn't know yet, because its other
-  keys aren't read until FEAT-0029; a typo in `dismount_on_exit` is not
-  reported until then.
+- Settled by FEAT-0029: logoff and shutdown do what Exit does
+  ([startup.md §4.4](startup.md)), and `[general]` refuses a key it doesn't
+  know.
 - Exit dismounts every VeraCrypt volume even when no mount job is
   configured (question 48 as answered). Turn `dismount_on_exit` off to keep
   hand-mounted volumes.

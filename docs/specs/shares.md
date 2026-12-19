@@ -185,8 +185,8 @@ finds it "already connected" as long as Windows still lists it.
   connects (ADR-025), but Windows may list the connection under another
   name, so "already connected" may not be recognised and the job connects
   again, which Windows answers with success.
-- Logoff and shutdown don't go through Exit (FEAT-0029). Windows ends
-  session connections itself then.
+- Settled by FEAT-0029: logoff and shutdown do what Exit does
+  ([startup.md §4.4](startup.md)).
 
 ## What is implemented (2026-12-18)
 

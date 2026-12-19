@@ -251,7 +251,7 @@ starting; closing the agent stopped that script at once.
 
 Not yet: every other script runtime, vault values in a script's environment
 and "run as admin" (FEAT-0028), mounts (FEAT-0026, FEAT-0027) — a job of
-those kinds fails at once, not retried, with a line naming the item. Nothing
-fires `at_startup` (FEAT-0029). A manual run is started from the tray's **Run Job** menu
+those kinds fails at once, not retried, with a line naming the item. `at_startup`
+is fired by the startup sequence ([startup.md](startup.md)). A manual run is started from the tray's **Run Job** menu
 (FEAT-0036; built, not yet used on screen). Every attempt is a record in the run history, with a script's
 output ([history.md](history.md)); the `macro` log gets the output with FEAT-0028.

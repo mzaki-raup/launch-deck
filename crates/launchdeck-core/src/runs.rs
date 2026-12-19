@@ -307,6 +307,18 @@ impl Runs {
         }
     }
 
+    /// These jobs succeeded before this agent started: the interrupted
+    /// startup sequence it goes on from finished them (DESIGN §12.3). They
+    /// satisfy a dependency as if they had run here.
+    pub fn satisfied(&mut self, job_ids: &[String]) {
+        for job in &mut self.jobs {
+            if job_ids.contains(&job.id) {
+                job.last = Some(Ended::Success);
+                job.succeeded_this_session = true;
+            }
+        }
+    }
+
     /// The earliest pending retry.
     pub fn next_due(&self) -> Option<Timestamp> {
         self.jobs

@@ -176,8 +176,8 @@ At start, for each enabled job with a schedule:
 - Editing a job's schedule keeps its baseline. A time of the new schedule
   that lies between the baseline and now counts as missed.
 
-Until the startup sequence exists (FEAT-0029), catch-up runs begin right at
-start.
+Catch-up runs begin once the startup sequence is over
+([startup.md §4.3](startup.md)); with no startup jobs, right at start.
 
 ### 6.3 The dependency gate does not read the history (question 40)
 

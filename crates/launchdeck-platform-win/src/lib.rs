@@ -4,6 +4,8 @@
 //! pipe.
 
 #[cfg(windows)]
+pub mod autostart;
+#[cfg(windows)]
 pub mod child;
 #[cfg(windows)]
 mod console;

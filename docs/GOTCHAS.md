@@ -78,6 +78,10 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
 
 ## Tray, Startup and Supervisor
+- **Logoff and shutdown never reach the code after the message loop.** Windows sends `WM_ENDSESSION` and ends the process when the handler returns; `WM_CLOSE`, `WM_DESTROY` and whatever follows `tray::run` don't happen. Do the leaving work inside the handler, and ask for the time with `ShutdownBlockReasonCreate` (FEAT-0029).
+- **A logon id (LUID) is only unique until the PC restarts.** Ids are handed out in order from boot, so the same number comes back after a restart. To tell one logon from another, pair it with the logon time from `LsaGetLogonSessionData` (FEAT-0029).
+- **A relative `--data-dir` in a `Run` value points nowhere.** Windows starts the exe with another current folder. Write the whole path (`std::path::absolute`, not `canonicalize`, which adds `\\?\`) (FEAT-0029).
+- **A job that succeeded before a restart "never ran" in the new agent.** The dependency gate keeps its state in memory, so a resumed startup sequence must tell it which jobs were done, or their dependants are blocked (FEAT-0029).
 - **Windows draws a submenu's arrow itself, after `WM_DRAWITEM`,** in its own menu-text colour, which doesn't show on a dark owner-drawn menu. Draw your own and call `ExcludeClipRect` on the item's rectangle before returning, so Windows' arrow is clipped away. A submenu the parent never got attached to must be destroyed by hand (FEAT-0036).
 - **A click in the notification centre never reaches a tray app.** Only a click on the toast while it's up sends `NIN_BALLOONUSERCLICK` (with `NOTIFYICON_VERSION_4`). Never put news only in a notification (FEAT-0011, ADR-028).
 - **A suppressed balloon still reports `NIN_BALLOONSHOW`.** Under Do not disturb, `NIN_BALLOONTIMEOUT` follows within 0.1 s; treat a timeout within 0.5 s as "not seen" (FEAT-0011).

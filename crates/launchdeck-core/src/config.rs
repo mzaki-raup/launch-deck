@@ -61,10 +61,17 @@ impl Default for Config {
     }
 }
 
-/// `[general]` (DESIGN §10.3). Its other keys, `start_with_windows` and
-/// `start_delay`, arrive with FEAT-0029 and are passed over until then.
+/// `[general]` (DESIGN §10.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GeneralSettings {
+    /// Keep the `Run` value that starts Launch Deck at logon
+    /// (docs/specs/startup.md §4.1).
+    #[serde(default)]
+    pub start_with_windows: bool,
+    /// How long a start by Windows waits before it does anything.
+    #[serde(default = "default_start_delay", deserialize_with = "duration_field")]
+    pub start_delay: std::time::Duration,
     /// Dismount every VeraCrypt volume on Exit (docs/specs/mounts.md §4.7).
     #[serde(default = "default_true")]
     pub dismount_on_exit: bool,
@@ -73,9 +80,15 @@ pub struct GeneralSettings {
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
+            start_with_windows: false,
+            start_delay: default_start_delay(),
             dismount_on_exit: true,
         }
     }
+}
+
+fn default_start_delay() -> std::time::Duration {
+    std::time::Duration::from_secs(10)
 }
 
 /// `[history]` (DESIGN §13.2; docs/specs/history.md §5.1).
@@ -303,6 +316,25 @@ mod tests {
                 .general
                 .dismount_on_exit
         );
+    }
+
+    #[test]
+    fn start_with_windows_is_off_and_waits_ten_seconds_unless_set() {
+        let general = Config::default().general;
+        assert!(!general.start_with_windows);
+        assert_eq!(general.start_delay, std::time::Duration::from_secs(10));
+        let set = parse(
+            "[general]\nstart_with_windows = true\nstart_delay = \"0s\"\n",
+            "config.toml",
+        )
+        .expect("parses")
+        .general;
+        assert!(set.start_with_windows);
+        assert_eq!(set.start_delay, std::time::Duration::ZERO);
+        // A key it doesn't know is named, not passed over.
+        let err =
+            parse("[general]\ndismount_on_exti = false\n", "config.toml").expect_err("a typo");
+        assert!(err.to_string().contains("dismount_on_exti"), "{err}");
     }
 
     #[test]

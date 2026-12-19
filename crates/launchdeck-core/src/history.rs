@@ -133,6 +133,13 @@ pub enum Record {
         job_id: String,
         at: Timestamp,
     },
+    /// How far a startup job got, for the startup journal. Not a row: the
+    /// thread writes it to the journal file (docs/specs/startup.md §5).
+    Startup {
+        job_id: String,
+        state: crate::startup::Step,
+        at: Timestamp,
+    },
     /// A mount job mounted `volume`, whose file system has this serial
     /// number (docs/specs/mounts.md §5.2).
     Mounted {
@@ -507,6 +514,8 @@ impl Db {
                     tx.prepare_cached("UPDATE jobs_seen SET since = ?2 WHERE job_id = ?1")?
                         .execute(params![job_id, at.as_millisecond()])?;
                 }
+                // The journal's, not the database's.
+                Record::Startup { .. } => {}
                 Record::Mounted { job_id, known, at } => {
                     tx.prepare_cached(
                         "INSERT INTO mounts (job_id, volume, serial, at) VALUES (?1, ?2, ?3, ?4)
@@ -620,6 +629,7 @@ impl Record {
             | Self::Ended { at, .. }
             | Self::Whole { at, .. }
             | Self::Settled { at, .. }
+            | Self::Startup { at, .. }
             | Self::Mounted { at, .. } => *at,
         }
     }
@@ -737,10 +747,24 @@ impl History {
     /// Prunes once, as of `now`, then writes what it is given. `on_error`
     /// runs on the thread, with the number of records a failed write lost.
     pub fn start(
+        db: Db,
+        keep_days: u32,
+        now: Timestamp,
+        on_error: impl FnMut(HistoryError, usize) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_with_journal(db, keep_days, now, on_error, None, |_| {})
+    }
+
+    /// As [`History::start`]; the thread also keeps the startup journal,
+    /// from the [`Record::Startup`] records. `on_journal_error` runs on the
+    /// thread when the journal couldn't be written.
+    pub fn start_with_journal(
         mut db: Db,
         keep_days: u32,
         now: Timestamp,
         mut on_error: impl FnMut(HistoryError, usize) + Send + 'static,
+        mut journal: Option<crate::startup::JournalFile>,
+        mut on_journal_error: impl FnMut(crate::startup::JournalError) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (tx, rx): (Sender<Record>, Receiver<Record>) = crossbeam_channel::bounded(QUEUE);
         let thread = std::thread::Builder::new()
@@ -758,6 +782,15 @@ impl History {
                     batch.extend(rx.try_iter());
                     if let Err(failed) = db.store(&batch, keep_days) {
                         on_error(failed.error, failed.lost);
+                    }
+                    if let Some(journal) = &mut journal {
+                        for record in &batch {
+                            if let Record::Startup { job_id, state, .. } = record
+                                && let Err(e) = journal.set(job_id, *state)
+                            {
+                                on_journal_error(e);
+                            }
+                        }
                     }
                     batch.clear();
                 }
@@ -1333,5 +1366,55 @@ mod tests {
         let rows = open(dir.path(), at(1000)).db.rows().expect("reads");
         assert_eq!(rows.len(), 50);
         assert!(rows.iter().all(|r| r.outcome.as_deref() == Some("success")));
+    }
+
+    #[test]
+    fn the_thread_keeps_the_startup_journal_beside_the_rows() {
+        use crate::startup::{self, JournalFile, Step};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = open(dir.path(), at(0)).db;
+        let path = dir.path().join(startup::FILE);
+        let plan = startup::plan(None, "s1", &["j-mount", "j-script"]);
+        let journal = JournalFile::begin(path.clone(), plan.journal).expect("writes");
+        let history = History::start_with_journal(
+            db,
+            90,
+            at(0),
+            |e, lost| panic!("{lost} lost: {e}"),
+            Some(journal),
+            |e| panic!("{e}"),
+        )
+        .expect("starts");
+        let recorder = history.recorder();
+        let step = |job: &str, state| Record::Startup {
+            job_id: job.into(),
+            state,
+            at: at(1),
+        };
+        recorder.record(step("j-mount", Step::Running));
+        recorder.record(step("j-mount", Step::Done));
+        recorder.record(step("j-script", Step::Running));
+        drop(recorder);
+        drop(history);
+        // As a crash would leave it: the mount done, the script under way.
+        let left = startup::read(&path).expect("reads").expect("a journal");
+        let states: Vec<_> = left.jobs.iter().map(|j| (j.id.as_str(), j.state)).collect();
+        assert_eq!(
+            states,
+            [("j-mount", Step::Done), ("j-script", Step::Running)]
+        );
+        // The next start in the same logon goes on from there.
+        let next = startup::plan(Some(&left), "s1", &["j-mount", "j-script"]);
+        assert!(next.resumed);
+        assert_eq!(next.run, ["j-script"]);
+        assert_eq!(next.done, ["j-mount"]);
+        // And no row was made of a journal record.
+        assert!(
+            open(dir.path(), at(10))
+                .db
+                .rows()
+                .expect("reads")
+                .is_empty()
+        );
     }
 }

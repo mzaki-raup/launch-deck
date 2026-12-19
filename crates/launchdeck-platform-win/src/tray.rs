@@ -27,6 +27,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
+use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_SELECTED,
@@ -52,9 +53,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
     SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowLongPtrW,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_LBUTTONDBLCLK, WM_MEASUREITEM,
-    WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE,
-    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    WM_MEASUREITEM, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -152,6 +153,10 @@ pub enum UiEvent {
     Wake,
     /// What the user did in a vault window.
     VaultWindow(crate::vault_window::VaultWindowEvent),
+    /// Windows is logging the user off or shutting down, and ends this
+    /// process when the handler returns: whatever Exit would do afterwards
+    /// has to be done in the handler.
+    SessionEnding,
     Exit,
 }
 
@@ -532,6 +537,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             | WM_WTSSESSION_CHANGE
             | WM_POWERBROADCAST
             | WM_TIMECHANGE
+            | WM_ENDSESSION
             | WM_DESTROY
     ) || (msg == taskbar_created && msg != 0);
     if !ours {
@@ -630,6 +636,18 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             send(hwnd, state, UiEvent::ClockChanged);
             LRESULT(0)
         }
+        // wparam 0: the logoff was called off after all.
+        WM_ENDSESSION if wparam.0 != 0 => {
+            // Asks Windows for the time to finish, and says why on its
+            // "closing apps" screen. Refused: the work is done all the same.
+            // SAFETY: our own window, and a NUL-terminated literal.
+            let _ = unsafe { ShutdownBlockReasonCreate(hwnd, w!("Dismounting volumes")) };
+            send(hwnd, state, UiEvent::SessionEnding);
+            // SAFETY: our own window.
+            let _ = unsafe { ShutdownBlockReasonDestroy(hwnd) };
+            LRESULT(0)
+        }
+        WM_ENDSESSION => LRESULT(0),
         WM_DESTROY => {
             let data = icon_data(hwnd);
             // SAFETY: removing our own icon and unregistering our window.

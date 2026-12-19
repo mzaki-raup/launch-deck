@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- **The startup sequence** (FEAT-0029): jobs with `at_startup` now run when Launch Deck starts, in the order their dependencies need, before the catch-up runs for missed schedules. Every start runs them, by Windows or by hand (question 56)
+- **Start with Windows** (FEAT-0029): `[general] start_with_windows = true` keeps one `Run` value that starts Launch Deck at logon after `start_delay` (10 s). It is fixed when the folder moves and removed when the option is turned off; another copy's value is left alone (question 58). A warning is logged while the entry is disabled in Task Manager
+- After a crash, the next start in the same Windows logon goes on with the startup jobs that weren't done, from `state\startup-journal.toml`, and doesn't run the finished ones again (FEAT-0029, ADR-035)
+- **Logoff and shutdown now do what Exit does**: VeraCrypt volumes are dismounted, never forced, and Launch Deck's shares disconnected, unless `dismount_on_exit = false` (FEAT-0029, question 57)
+- `[general]` in `config.toml` now refuses a key it doesn't know, naming it (FEAT-0029)
 - **Script jobs run every runtime** (FEAT-0028): batch files, Windows PowerShell, PowerShell 7, Python, Node.js, Java (`.java` and `.jar`), cargo projects and scripts, executables and custom interpreters, beside the inline `cmd` command. An interpreter is looked for in the job, then `LaunchDeckData\runtimes\`, then `PATH`; a missing one is reported when Launch Deck starts and fails the run once, without retries
 - A script gets vault values through `secret_env`; whatever it prints of them is kept as `***` in the run history and the log. A locked vault is asked for once, and the run is `blocked` if it stays locked (FEAT-0028, question 53)
 - **`detach = true`** on a script job starts a program and leaves it running after the run, Exit or a crash (FEAT-0028, question 26, ADR-034)

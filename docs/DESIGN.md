@@ -91,7 +91,7 @@
 | `--agent` | The agent on its own, without a supervisor. Use while debugging so a panic isn't swallowed by a restart. |
 | `--settings` | The settings window. |
 | `--data-dir <path>` | Use this data folder instead of `LaunchDeckData\` beside the exe. |
-| `--autostart` | Started by Windows at logon: waits for the start delay, then runs the startup sequence (§12.1). |
+| `--autostart` | Started by Windows at logon: waits for the start delay, then runs as the agent (§12.1). Until the supervisor exists (FEAT-0030) it is the agent itself. |
 | `--safe-mode` | Agent with every trigger off except manual; nothing runs by itself (§12.3). |
 | `--run "<job name or id>"` | Ask the running agent to run a job now; exit 0 when it was queued. Starts nothing itself. |
 | `--dismount-all` | Ask the running agent to dismount every container (the panic action). |
@@ -186,7 +186,8 @@ All of it lives in `launchdeck-platform-win` (§17).
 ### 5.1 Start with Windows
 
 - A value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` pointing at the exe with `--autostart`, written only while the option is on, deleted when it is turned off, and refreshed on every start if the portable folder moved.
-- `...\Explorer\StartupApproved\Run` is read so the settings page can say "Disabled in Task Manager" instead of silently re-enabling.
+- `...\Explorer\StartupApproved\Run` is read so the settings page can say "Disabled in Task Manager" instead of silently re-enabling. Until the settings app, a warning is logged at each start.
+- The value carries `--data-dir` when the copy was started with one. With the option off, only a value that starts this copy, or an exe that is gone, is deleted; another copy's is left (**✔ Decided, Q58**). The rules are in [specs/startup.md](specs/startup.md).
 - Start delay, default 10 s after logon.
 - Mounting needs no elevation with **installed** VeraCrypt (spike 1, ADR-023): its driver is a boot-start service, and an unelevated agent started from the HKCU `Run` value mounts with no prompt. Portable VeraCrypt prompts for every mount (§5.3).
 
@@ -302,8 +303,8 @@ The vault holds **no** network passwords (§5.2).
 
 - A `mount` job has `target = "veracrypt"` (volume) or `target = "share"` (network share), an `action = "mount" | "dismount"` and settings from §5.2/§5.3.
 - **Idempotent.** Before mounting, the runner checks whether the volume is already mounted at the chosen letter (volume serial recorded at the last successful mount). Already mounted → `success` with "already mounted", no second mount. A letter taken by something else → `failure` naming what holds it.
-- **The startup journal.** Each `at_startup` run writes its state (`pending`, `running`, `done`, `failed`) to `state\startup-journal.toml` before and after. After a crash, the restarted agent reads the journal and resumes from the first job not `done` (§12.3) — the "if the secured folder script is not done, run it again" requirement.
-- **Dismount on Exit (question 48):** every VeraCrypt volume on the PC, including ones mounted by hand, unless `[general] dismount_on_exit = false`; never by force, and a volume with open files stays mounted and is written to the error log ([specs/mounts.md §4.7](specs/mounts.md)). Logoff and shutdown don't go through Exit yet (FEAT-0029).
+- **The startup journal.** Each `at_startup` run writes its state (`pending`, `running`, `done`, `failed`) to `state\startup-journal.toml` before and after. After a crash, the restarted agent reads the journal and resumes from the first job not `done` (§12.3) — the "if the secured folder script is not done, run it again" requirement. The journal names the Windows logon it belongs to and is closed on Exit and at the end of the session, so only a restart after a crash in the same logon goes on from it (ADR-035, [specs/startup.md](specs/startup.md)).
+- **Dismount on Exit (question 48):** every VeraCrypt volume on the PC, including ones mounted by hand, unless `[general] dismount_on_exit = false`; never by force, and a volume with open files stays mounted and is written to the error log ([specs/mounts.md §4.7](specs/mounts.md)). Logoff and shutdown do the same (question 57, [specs/startup.md §4.4](specs/startup.md)).
 - **A locked vault (question 47):** a due mount asks for the vault once and waits while it is being unlocked; if it stays locked the run is `blocked` and not retried.
 - **Dismount:** on Exit (option, default on), on panic hotkey, on lock (option), and before sleep (option). A volume busy with open files is reported with the option to force (`/f`), which is never the default.
 - **Who depends on a mount** is visible: the settings page lists the sync and macro jobs whose `depends_on` names it.
@@ -603,8 +604,10 @@ Rules: every list has empty, loading and error states; every destructive action 
 2. Agent resolves the data folder, starts logging, loads config and jobs (falling back to `state\last-good\` on a parse error, logged).
 3. Tray icon appears; the digest is shown if due (§13.3).
 4. Vault unlock per §6.2 — jobs that don't need the vault start right away; the rest wait.
-5. `at_startup` jobs run in dependency order, each journalled (§7).
-6. Catch-up runs for missed schedules (§4.2), then real-time watchers start.
+5. `at_startup` jobs run in dependency order, each journalled (§7). **✔ Decided (Q56):** at every start, by Windows or by hand.
+6. Catch-up runs for missed schedules (§4.2), once every startup job has ended for good, then real-time watchers start.
+
+**The end (✔ Decided, Q57).** Exit and the end of the Windows session (logoff, shutdown) do the same: stop every run, dismount and disconnect if `dismount_on_exit` is on, close the journal ([specs/startup.md §4.4](specs/startup.md)).
 
 ### 12.2 Supervisor
 

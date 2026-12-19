@@ -1,6 +1,6 @@
 //! The command line (DESIGN §3). M0 has `--data-dir`, `--agent`,
-//! `--version`, `--help` and `--self-test`; the other roles arrive with the
-//! milestone that builds them. An unknown option is named, never ignored.
+//! `--version`, `--help` and `--self-test`, and M1 adds `--autostart`; the
+//! other roles arrive with the milestone that builds them. An unknown option is named, never ignored.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,8 @@ pub enum Mode {
     /// the agent.
     Default,
     Agent,
+    /// Started by Windows at logon: the agent, after the start delay.
+    Autostart,
     Version,
     Help,
     SelfTest,
@@ -31,6 +33,7 @@ Usage: LaunchDeck.exe [option] [--data-dir <folder>]
 
   (none)               Start Launch Deck in the tray
   --agent              The same, without a supervisor (the supervisor arrives in M1)
+  --autostart          The same, after the start delay; what Start with Windows runs
   --self-test          Check the data folder, the config and logging; no window
   --version            Print the version
   --help               Print this help
@@ -49,6 +52,7 @@ where
     while let Some(arg) = args.next() {
         let next_mode = match arg.as_str() {
             "--agent" => Mode::Agent,
+            "--autostart" => Mode::Autostart,
             "--version" => Mode::Version,
             "--help" | "-h" | "/?" => Mode::Help,
             "--self-test" => Mode::SelfTest,
@@ -83,6 +87,7 @@ fn flag(mode: Mode) -> &'static str {
     match mode {
         Mode::Default => "",
         Mode::Agent => "--agent",
+        Mode::Autostart => "--autostart",
         Mode::Version => "--version",
         Mode::Help => "--help",
         Mode::SelfTest => "--self-test",
@@ -107,6 +112,11 @@ mod tests {
     fn modes_and_the_data_dir() {
         assert_eq!(ok(&[]).mode, Mode::Default);
         assert_eq!(ok(&["--agent"]).mode, Mode::Agent);
+        assert_eq!(ok(&["--autostart"]).mode, Mode::Autostart);
+        // As the Run value has it.
+        let at_logon = ok(&["--autostart", "--data-dir", r"E:\d d"]);
+        assert_eq!(at_logon.mode, Mode::Autostart);
+        assert_eq!(at_logon.data_dir, Some(PathBuf::from(r"E:\d d")));
         assert_eq!(ok(&["--version"]).mode, Mode::Version);
         assert_eq!(ok(&["/?"]).mode, Mode::Help);
         let cli = ok(&["--data-dir", r"D:\x", "--self-test"]);

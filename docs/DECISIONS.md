@@ -1215,3 +1215,39 @@ with the agent.
 programs would still die with the agent, and their output pipes would have
 to be abandoned.
 
+---
+
+## ADR-035 · The startup journal: format 1, written by the history thread
+
+**Status:** Accepted (owner, 2026-12-19; ROADMAP questions 56 and 57) · **Milestone:** M1 · **Item:** FEAT-0029
+
+**Context.** DESIGN §7 and §12.3 ask for `state\startup-journal.toml`, so a
+restarted agent goes on with the startup jobs that weren't done. Two things
+were open: how a restart after a crash is told from a new logon, after which
+nothing an earlier sequence did still holds, and which thread writes the
+file, since the scheduler thread must not do file I/O.
+
+**Decision.**
+- The file is TOML, `format = 1`: the Windows logon it belongs to
+  (`session`: the logon id and logon time of the agent's token), `closed`,
+  and one `[[job]]` with `id` and `state` per startup job
+  (docs/specs/startup.md §5). It is written whole: temporary file, flush,
+  rename.
+- A start goes on from a journal only when it is open and from the same
+  logon. Exit and the end of the Windows session close it.
+- The `history` thread writes it, from `Record::Startup` records, beside
+  the run rows it already writes. No new thread.
+
+**Consequences.**
+- A journal record waits behind a batch of history rows; a crash in between
+  loses at most the last step, and that job runs again, which a mount job
+  is built for.
+- The journal is not in the state database, so it stays readable when the
+  database is damaged and set aside.
+- A format change needs a new `format` number; an unknown one is treated as
+  a damaged journal and every startup job runs.
+
+**Rejected.** A table in the state database: one more thing lost when the
+database is set aside, and DESIGN names a file a user can read. Writing from
+the scheduler thread: a flush on a slow USB stick would delay every timer.
+

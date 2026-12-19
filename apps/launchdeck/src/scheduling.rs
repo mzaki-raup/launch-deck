@@ -22,7 +22,8 @@ use launchdeck_core::runner::{self, Pool};
 use launchdeck_core::runs::{
     DependencyState, Ended, NotStarted, RetryDelays, RunEvent, RunOutcome, RunRequest, TriggerKind,
 };
-use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, SystemClock};
+use launchdeck_core::scheduler::{ClockMove, Event, Message, Scheduler, Startup, SystemClock};
+use launchdeck_core::startup::Step;
 use launchdeck_log::Redactor;
 use launchdeck_macro::Lookup;
 use launchdeck_platform_win::child::{
@@ -57,6 +58,8 @@ pub struct HistoryPart {
     /// The volume each mount job mounted last.
     pub mounts: HashMap<String, Known>,
     pub redactor: Redactor,
+    /// The startup jobs this start runs first (docs/specs/startup.md).
+    pub startup: Startup,
 }
 
 impl Scheduling {
@@ -74,6 +77,7 @@ impl Scheduling {
             since,
             mounts,
             redactor,
+            startup,
         } = history;
         match TimeZone::try_system() {
             Ok(tz) => tracing::info!(
@@ -117,6 +121,7 @@ impl Scheduling {
         let on_event = move |event: Event| {
             log(&event);
             record_event(&event, &names, &recorder);
+            journal_event(&event, &recorder);
             if let Event::Run(RunEvent::Start(request)) = event {
                 match start.try_send(request) {
                     Ok(()) | Err(TrySendError::Disconnected(_)) => {}
@@ -128,8 +133,14 @@ impl Scheduling {
                 }
             }
         };
-        let scheduler =
-            Scheduler::start_since(&jobs, Arc::new(SystemClock), delays, &since, on_event)?;
+        let scheduler = Scheduler::start_with_startup(
+            &jobs,
+            Arc::new(SystemClock),
+            delays,
+            &since,
+            startup,
+            on_event,
+        )?;
         let cancel = Cancel::new()?;
         let lookup = Lookup::from_env(data_root);
         warn_about_interpreters(&jobs, &tokens, data_root, &lookup);
@@ -707,6 +718,47 @@ fn record_event(event: &Event, names: &HashMap<String, (String, &'static str)>, 
     }
 }
 
+/// How far a startup job got, for the startup journal (§5).
+fn journal_event(event: &Event, to: &Recorder) {
+    if let Some((job_id, state)) = journal_step(event) {
+        to.record(Record::Startup {
+            job_id: job_id.to_string(),
+            state,
+            at: Timestamp::now(),
+        });
+    }
+}
+
+fn journal_step(event: &Event) -> Option<(&str, Step)> {
+    match event {
+        Event::Run(RunEvent::Start(request)) if request.trigger == TriggerKind::AtStartup => {
+            Some((&request.job_id, Step::Running))
+        }
+        Event::Run(RunEvent::Ended {
+            request,
+            outcome,
+            retry_at: None,
+        }) if request.trigger == TriggerKind::AtStartup => {
+            let state = match outcome {
+                // Exit: the journal is closed; a crash: it runs again.
+                RunOutcome::Cancelled => return None,
+                RunOutcome::Failure { .. }
+                | RunOutcome::Blocked { .. }
+                | RunOutcome::Stopped { .. } => Step::Failed,
+                RunOutcome::Skipped { .. } => Step::Skipped,
+                RunOutcome::Success { .. } | RunOutcome::Warning { .. } => Step::Done,
+            };
+            Some((&request.job_id, state))
+        }
+        Event::Run(RunEvent::Blocked {
+            job_id,
+            trigger: TriggerKind::AtStartup,
+            ..
+        }) => Some((job_id, Step::Failed)),
+        _ => None,
+    }
+}
+
 fn dependency_text(state: DependencyState) -> String {
     match state {
         DependencyState::Disabled => "is disabled".to_string(),
@@ -791,6 +843,10 @@ fn log(event: &Event) {
                 ClockMove::Resumed => "the PC woke from sleep",
                 ClockMove::Changed => "the clock or the time zone changed",
             }
+        ),
+        Event::StartupOver => tracing::info!(
+            target: "scheduler",
+            "the startup sequence is over: every startup job has ended"
         ),
         Event::Run(run) => log_run(run),
     }
@@ -1420,5 +1476,87 @@ mod tests {
         assert_eq!(rows[0].outcome.as_deref(), Some("skipped"));
         assert!(rows[0].error.is_some());
         assert_eq!(rows[0].output, None);
+    }
+
+    #[test]
+    fn the_journal_gets_each_step_of_a_startup_job_and_of_no_other() {
+        let request = |trigger| RunRequest {
+            run: 1,
+            job_id: "j".into(),
+            trigger,
+            attempt: 1,
+        };
+        let ended = |trigger, outcome, retry_at| {
+            Event::Run(RunEvent::Ended {
+                request: request(trigger),
+                outcome,
+                retry_at,
+            })
+        };
+        let startup = TriggerKind::AtStartup;
+        let failure = || RunOutcome::Failure {
+            retryable: true,
+            error: String::new(),
+        };
+        assert_eq!(
+            journal_step(&Event::Run(RunEvent::Start(request(startup)))),
+            Some(("j", Step::Running))
+        );
+        for (outcome, step) in [
+            (
+                RunOutcome::Success {
+                    summary: String::new(),
+                },
+                Some(Step::Done),
+            ),
+            (
+                RunOutcome::Warning {
+                    summary: String::new(),
+                },
+                Some(Step::Done),
+            ),
+            // Had its turn, but satisfies no dependency after a restart.
+            (
+                RunOutcome::Skipped {
+                    reason: String::new(),
+                },
+                Some(Step::Skipped),
+            ),
+            (failure(), Some(Step::Failed)),
+            (
+                RunOutcome::Blocked {
+                    reason: String::new(),
+                },
+                Some(Step::Failed),
+            ),
+            (
+                RunOutcome::Stopped {
+                    reason: String::new(),
+                },
+                Some(Step::Failed),
+            ),
+            // Exit: it keeps its state.
+            (RunOutcome::Cancelled, None),
+        ] {
+            assert_eq!(
+                journal_step(&ended(startup, outcome.clone(), None)),
+                step.map(|s| ("j", s)),
+                "{outcome:?}"
+            );
+        }
+        // A retry is to come: still running.
+        assert_eq!(
+            journal_step(&ended(startup, failure(), Some(Timestamp::now()))),
+            None
+        );
+        // Another trigger's run of the same job is not the sequence's.
+        assert_eq!(
+            journal_step(&Event::Run(RunEvent::Start(request(TriggerKind::Manual)))),
+            None
+        );
+        assert_eq!(
+            journal_step(&ended(TriggerKind::Schedule, failure(), None)),
+            None
+        );
     }
 }

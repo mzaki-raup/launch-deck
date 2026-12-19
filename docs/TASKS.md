@@ -559,16 +559,24 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - Not built here: checking the interpreter when a job is saved (the settings app, M3).
 
 ### FEAT-0029 · The startup sequence, the startup journal and Start with Windows
-- **State:** Pending · **Spec:** docs/DESIGN.md §12 · ADR-004 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/specs/startup.md · docs/DESIGN.md §12 · ADR-004 · ADR-035 · ROADMAP Q56, Q57, Q58 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0024, FEAT-0026, FEAT-0027
-- [ ] The startup sequence of §12, recorded step by step in the startup journal under the data folder
-- [ ] **Start with Windows** writes the single HKCU `Run` value through `launchdeck-platform-win`, refreshes it on each launch, and deletes it when turned off
-- [ ] A missing `Run` key is treated as "nothing set"
-- [ ] Test: the journal resumes after an interruption; autostart against a test registry key path only
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] The startup sequence of §12, recorded step by step in the startup journal under the data folder
+- [x] **Start with Windows** writes the single HKCU `Run` value through `launchdeck-platform-win`, refreshes it on each launch, and deletes it when turned off
+- [x] A missing `Run` key is treated as "nothing set"
+- [x] Test: the journal resumes after an interruption; autostart against a test registry key path only
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [ ] App: `--data-dir ./tmp-data` — turning Start with Windows on and off adds and removes the value; a logon runs the startup jobs in order
-- [ ] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+- [x] Docs: DESIGN §12 · CHANGELOG · CHECKLIST
+- **Notes:** 2026-12-19: the owner answered three questions first: startup jobs run at every start (Q56), logoff and shutdown do what Exit does (Q57), and a copy with the option off deletes only its own `Run` value (Q58). The spec is docs/specs/startup.md; the journal's format and writer are ADR-035.
+  - **Built.** `launchdeck-core::startup` (the journal, the plan for a start, the `Run` value's decision); the scheduler triggers the startup jobs as one batch and plans the catch-up runs only when the last has ended for good; the `history` thread writes the journal; `launchdeck-platform-win::autostart` reads, writes and deletes the value and reads Task Manager's disabled mark; `--autostart` waits `start_delay`; `WM_ENDSESSION` does Exit's work inside the handler. `[general]` now refuses unknown keys.
+  - **Tests.** The plan for every kind of journal found; the journal written whole and read back, and through the history thread; a damaged journal; the `Run` value's decision table; the scheduler's sequence (dependency order, catch-up held, a resumed `done` job satisfying a dependency, a failed and a blocked job ending the sequence, no catch-up for a job that ran on time meanwhile); the registry against `HKCU\Software\LaunchDeckTest\…` only, removed afterwards; the logon's name.
+  - **Gate, 2026-12-19, after the review fixes:** fmt, clippy, 299 tests passed (6 ignored as before), deny, self-test, all exit 0.
+  - **App check, 2026-12-19**, scratch data folder, with the owner's leave to write the real `Run` value: four startup jobs ran in dependency order though listed otherwise, and one with a missing interpreter failed once; the agent was killed while the last was running, the journal stayed open with it `running`, and the next start ran only that job; Exit closed the journal and the start after it ran all of them again; `--autostart` waited its 3 s first; the real `Run` value was written with `--data-dir`, replaced when a copy of the exe ran from another folder, left alone by the first copy with the option off, and removed by its own copy. The value is gone again and no test key is left.
+  - **Open: the App box.** "A logon runs the startup jobs in order" was not checked: it needs a logoff and logon of the owner's session, as does the end-of-session dismount. To check: set `start_with_windows = true`, log off and on; the jobs should run after `start_delay`, and volumes mounted before the logoff should be dismounted by it.
+  - **Review (`rust-reviewer`), fixed before the commit:** a startup job that was skipped was journalled as `done` and would have satisfied a dependency after a restart (now its own state, `skipped`); a data folder ending in a backslash broke the `Run` value's quoting; the logon's name fell back to the id alone when Windows gave no logon time; nothing logged at the session's end was flushed; a job that ran on time during the sequence got a second, catch-up run; "this exe with another data folder" counted as this copy's value.
+  - **Known and left:** `WM_ENDSESSION` while the tray menu is open is handled only after the menu closes (spec §10); question 59 (a startup job waiting for the vault holds back every catch-up run).
 
 ### FEAT-0030 · The supervisor: heartbeat, restart with backoff, safe mode
 - **State:** Pending · **Spec:** docs/DESIGN.md §12 · ADR-002, ADR-011 · **Milestone:** M1

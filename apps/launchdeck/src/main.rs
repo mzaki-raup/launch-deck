@@ -6,6 +6,7 @@ mod cli;
 mod mounts;
 mod scheduling;
 mod shares;
+mod startup;
 mod vault_desk;
 mod vault_ui;
 
@@ -61,7 +62,8 @@ fn main() -> ExitCode {
             launchdeck_platform_win::attach_parent_console();
             self_test(cli.data_dir)
         }
-        Mode::Default | Mode::Agent => agent(cli.data_dir),
+        Mode::Default | Mode::Agent => agent(cli.data_dir, false),
+        Mode::Autostart => agent(cli.data_dir, true),
         #[cfg(debug_assertions)]
         Mode::DebugPanic => debug_panic(cli.data_dir),
     }
@@ -76,8 +78,33 @@ struct Started {
     jobs: Jobs,
 }
 
-/// The agent. M0: it sits in the tray until Exit (DESIGN §3, §5.5).
-fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
+/// What Exit does once every run has stopped, and what the end of the
+/// Windows session does too (docs/specs/startup.md §4.4). Once.
+struct Leaving {
+    dismount: bool,
+    portable_veracrypt: Option<String>,
+    shares: std::sync::Arc<shares::Shares>,
+    state_dir: PathBuf,
+    done: std::cell::Cell<bool>,
+}
+
+impl Leaving {
+    fn leave(&self) {
+        if self.done.replace(true) {
+            return;
+        }
+        if self.dismount {
+            mounts::dismount_all(self.portable_veracrypt.as_deref());
+            // After the volumes: a container file may be on a share.
+            self.shares.disconnect_ours();
+        }
+        startup::close(&self.state_dir);
+    }
+}
+
+/// The agent: it sits in the tray until Exit (DESIGN §3, §5.5).
+/// `at_logon`: Windows started it, so it waits for the start delay first.
+fn agent(data_dir_arg: Option<PathBuf>, at_logon: bool) -> ExitCode {
     let report = |text: &str| {
         if launchdeck_platform_win::attach_parent_console() {
             eprintln!("{text}");
@@ -101,6 +128,10 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // As the Run value must name it: whole, since Windows starts it elsewhere.
+    let named_data_dir = data_dir_arg
+        .as_deref()
+        .map(|dir| std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let started = match start(data_dir_arg) {
         Ok(s) => s,
         Err(e) => {
@@ -114,6 +145,21 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         started.dd.root().display(),
         started.jobs.jobs.len()
     );
+    let general = started.config.general;
+    startup::keep_run_value(
+        general.start_with_windows,
+        &started.exe,
+        named_data_dir.as_deref(),
+        &launchdeck_platform_win::autostart::RunKey::real(),
+    );
+    if at_logon && !general.start_delay.is_zero() {
+        tracing::info!(
+            "started by Windows at logon; waiting {} before anything else",
+            launchdeck_core::duration::show(general.start_delay)
+        );
+        // Nothing is running yet: no icon, no scheduler, nothing to block.
+        std::thread::sleep(general.start_delay);
+    }
     let options = TrayOptions {
         tooltip: TITLE.to_string(),
         state_file: started.dd.join("state").join("tray-window.txt"),
@@ -155,7 +201,6 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         }
     };
     let tokens = scheduling::token_values(&started.exe, started.dd.root());
-    let dismount_on_exit = started.config.general.dismount_on_exit;
     // For Exit, when no VeraCrypt is installed: a job's portable copy.
     let portable_veracrypt = started.jobs.jobs.iter().find_map(|j| match &j.work {
         Work::VeraCrypt(v) => v
@@ -165,6 +210,13 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
         _ => None,
     });
     let shares = std::sync::Arc::new(shares::Shares::default());
+    let leaving = std::rc::Rc::new(Leaving {
+        dismount: general.dismount_on_exit,
+        portable_veracrypt,
+        shares: std::sync::Arc::clone(&shares),
+        state_dir: started.dd.join("state"),
+        done: std::cell::Cell::new(false),
+    });
     let scheduling = match scheduling::Scheduling::start(
         started.jobs,
         tokens,
@@ -180,7 +232,27 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut scheduling = Some(scheduling);
+    let at_session_end = std::rc::Rc::clone(&leaving);
+    let log = std::rc::Rc::new(started.log);
+    let log_at_session_end = std::rc::Rc::clone(&log);
     let result = tray::run(options, move |event, ui| {
+        if matches!(event, UiEvent::SessionEnding) {
+            // Windows ends the process when this returns: stop every run,
+            // then do what Exit does (question 57).
+            tracing::info!("Windows is ending the session");
+            drop(scheduling.take());
+            at_session_end.leave();
+            tracing::info!("agent stopped with the session");
+            // Nothing after this handler runs: what was just logged, a
+            // volume left mounted among it, is written now or never.
+            log_at_session_end.flush(Duration::from_secs(3));
+            return;
+        }
+        // After the session's end nothing runs any more.
+        let Some(scheduling) = &scheduling else {
+            return;
+        };
         match event {
             UiEvent::PauseChanged(paused) => {
                 tracing::info!("pause all: {paused}");
@@ -221,16 +293,14 @@ fn agent(data_dir_arg: Option<PathBuf>) -> ExitCode {
     });
     // Every run has been stopped by now: the handler, and the scheduler and
     // runners in it, are gone.
-    if result.is_ok() && dismount_on_exit {
-        mounts::dismount_all(portable_veracrypt.as_deref());
-        // After the volumes: a container file may be on a share.
-        shares.disconnect_ours();
+    if result.is_ok() {
+        leaving.leave();
     }
     if let Err(e) = &result {
         tracing::error!("the tray icon failed: {e}");
     }
     tracing::info!("agent stopped");
-    started.log.flush(Duration::from_secs(5));
+    log.flush(Duration::from_secs(5));
     if result.is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -276,7 +346,8 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
         );
     }
     let (db, since, mounts) = (begun.db, begun.since, begun.mounts);
-    let history = History::start(db, started.config.history.keep_days, now, |e, lost| {
+    let (journal, startup) = startup::begin(&started.dd.join("state"), &started.jobs);
+    let on_error = |e, lost| {
         if lost == 0 {
             tracing::error!("old runs couldn't be removed from the run history: {e}");
         } else {
@@ -289,13 +360,22 @@ fn start_history(started: &Started) -> anyhow::Result<scheduling::HistoryPart> {
                 }
             );
         }
-    })
+    };
+    let history = History::start_with_journal(
+        db,
+        started.config.history.keep_days,
+        now,
+        on_error,
+        journal,
+        |e| tracing::error!("{e}. After a crash the startup jobs would run again."),
+    )
     .context("Couldn't start the history thread")?;
     Ok(scheduling::HistoryPart {
         history,
         since,
         mounts,
         redactor: redactor(&started.exe, &started.dd, &started.config),
+        startup,
     })
 }
 
@@ -312,6 +392,7 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::Resumed => "resumed",
         UiEvent::ClockChanged => "the clock or the time zone changed",
         UiEvent::Exit => "exit chosen",
+        UiEvent::SessionEnding => "Windows is ending the session",
         UiEvent::Ready
         | UiEvent::RunJob(_)
         | UiEvent::UnlockVault
