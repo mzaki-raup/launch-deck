@@ -64,6 +64,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **`pwsh -File script.ps1 -At a,b` passes one string, not an array.** Use `-Command` for array parameters. (Launch Deck's PowerShell runner builds argument lists — DESIGN §9.1 — so this applies to user scripts too.)
 
 ## Build and Dependency Gotchas (Rust)
+- **jiff 1.x renamed `Zoned`.** It is `ZonedDateTime`, and `to_zoned` is `to_zoned_datetime`; examples written for jiff 0.x don't compile. For "the next HH:MM in this zone", reuse `Schedule::Daily(..).next_after`, which already handles DST (FEAT-0031).
 - **CI runs `cargo deny check`, and its result does not depend on the branch.** A new RustSec advisory can turn yesterday's green branch red. Run it in the gate; the fix is usually `cargo update -p <crate>`, and say whether the code reaches the vulnerable path.
 - **A dependency's default features can fail `cargo deny` on a licence.** `egui`'s default `default_fonts` brought the Ubuntu font under a licence not on the allow list. Use `default-features = false` rather than an allow-list entry (ADR-009).
 - **Edition 2024 reserved keyword.** `gen` fails to parse; name it `generate`.
@@ -78,6 +79,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - **Clippy must pass with `-D warnings` on every crate, including Linux.** Only `launchdeck-platform-win` may hold Windows-only code.
 
 ## Tray, Startup and Supervisor
+- **`NOTIFYICON_VERSION_4` changes the tray's messages.** The event moves to the low word of `lParam`, and a right-click arrives as `WM_CONTEXTMENU` as well as `WM_RBUTTONUP`; opening the menu on both opens it twice. Handle `WM_CONTEXTMENU` only (FEAT-0031).
+- **Under Do not disturb, Windows 11 may not time a balloon out at all.** In FEAT-0031's check the balloon went quietly to the notification centre, with no `NIN_BALLOONTIMEOUT` and so no "suppressed" log line; the tray badge is what carries the news.
 - **A pipe client that comes and goes before the server listens breaks `ConnectNamedPipe` with `ERROR_NO_DATA`.** Treated as a failure, the heartbeat pipe stayed shut, so the real agent could never connect and was "hung" 30 s later. Disconnect and listen again (FEAT-0030).
 - **A timer handled through the busy-handler queue stops while the tray menu is open.** `TrackPopupMenu` runs inside a handler, so a deferred `WM_TIMER` waits for the menu to close; a heartbeat sent that way makes an open menu look like a hang. Handle the heartbeat timer before the busy check: it touches no state (FEAT-0030).
 - **An agent the supervisor started holds no single-instance mutex.** The supervisor holds it, so once the supervisor is killed the name is free and a new start runs a second agent on the same data folder. When the heartbeat finds the supervisor gone, the agent takes the mutex itself (FEAT-0030).
@@ -110,6 +113,7 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A page that builds its rows once must rebuild them when a setting changes which rows exist**, not only when the data changes.
 
 ## Scheduler and Jobs
+- **An interrupted run has no `ended_at`.** A query for failures by end time misses every run cut short by a crash; use `COALESCE(ended_at, started_at)` (FEAT-0031).
 - **A condition variable can wake with nothing to do.** `Condvar::wait` and `wait_timeout` may return spuriously, so a waiter that treats every return as "something happened" wakes when nothing is due, and a test that counts clock reads fails now and then. Wait with `wait_while` / `wait_timeout_while` on the real condition (BUG-0001).
 - **Ending one pending run re-examines the runs waiting on it.** When several must end together (Pause All), end them all first and release waiters afterwards; released one at a time, a waiter is judged against its dependency's previous outcome and can start (found in review, FEAT-0024).
 - **Jobs due at the same moment must all be in flight before any is gated.** Gated one by one in `jobs.toml` order, a job listed before its dependency finds it "not run yet" and is blocked, though both were due together. `Runs::trigger_all` accepts the whole batch first (FEAT-0024).

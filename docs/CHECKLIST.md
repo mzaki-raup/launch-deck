@@ -58,7 +58,7 @@ Last updated: 2026-12-13
 | Script macros and runtimes | In-Progress | FEAT-0022: the child-process helper (Job Object, timeout, captured output). FEAT-0028: every §9.1 runtime with interpreter lookup, vault values masked in output, `detach`, run as admin; in the agent one job per runtime ran with the interpreters installed here (cmd, batch, Windows PowerShell, PowerShell 7, Python, Node.js, Java, cargo, exe, custom), a missing interpreter failed once with a clear error, and a detached program outlived Exit. **Not checked: run as admin**, which needs the owner at the UAC prompt |
 | Startup sequence, journal, Start with Windows | In-Progress | FEAT-0029: built and tested; in the agent the startup jobs ran in dependency order, a kill mid-sequence was gone on from at the next start, Exit closed the journal, and the real `Run` value was written, fixed after a move, left for another copy and removed. **Not checked: an actual logon, and logoff/shutdown**, which need the owner |
 | Supervisor and safe mode | In-Progress | FEAT-0030: built; see the item for what was checked |
-| Error digest and notifications | Pending |FEAT-0031 |
+| Error digest and notifications | Completed | FEAT-0031 (BUG-0002 open: one lost menu click): the digest at start and daily, per-job notices one per hour, the tray's error badge, the failures box until M3. **Not seen:** a suppressed balloon under Do not disturb (Windows 11 kept it quietly) |
 | Secret-leak test, perf-smoke in CI | In-Progress |FEAT-0021, FEAT-0032 |
 
 ## M2 — Sync engine

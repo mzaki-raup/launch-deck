@@ -29,6 +29,11 @@ const OUTPUT_KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 const PRUNE_EVERY: SignedDuration = SignedDuration::from_hours(24);
 
+/// Longer than any one attempt runs: `failed_runs` looks no further back
+/// than this before `since` for a start (a week; a script's own timeout
+/// is minutes, a sync pass hours).
+const LONGEST_ATTEMPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 /// What a run that never ended is recorded with (question 42).
 pub const INTERRUPTED: &str = "Launch Deck stopped before this run ended";
 
@@ -609,6 +614,45 @@ impl Db {
         read().map_err(|e| self.fail(e))
     }
 
+    /// The runs whose last attempt failed for good (`failure` or `stopped`)
+    /// and ended at or after `since`, oldest first
+    /// (docs/specs/notifications.md §4.1). Names are as stored.
+    pub fn failed_runs(
+        &self,
+        since: Timestamp,
+    ) -> Result<Vec<crate::notify::FailedRun>, HistoryError> {
+        let read = || -> rusqlite::Result<Vec<crate::notify::FailedRun>> {
+            let mut last = self.conn.prepare(
+                // A run a crash cut off has no end time: its start counts.
+                // An attempt ends after it starts, so `started_at` narrows the
+                // rows through its index before the last-attempt check, a
+                // subquery, runs for the few that are left.
+                "SELECT job_id, job_name, kind, COALESCE(ended_at, started_at) AS t, attempt
+                 FROM runs r
+                 WHERE started_at >= ?2 AND outcome IN ('failure', 'stopped') AND t >= ?1
+                 AND id = (SELECT MAX(id) FROM runs WHERE run_id = r.run_id)
+                 ORDER BY t, id",
+            )?;
+            last.query_map(
+                [
+                    since.as_millisecond(),
+                    (since - LONGEST_ATTEMPT).as_millisecond(),
+                ],
+                |r| {
+                    Ok(crate::notify::FailedRun {
+                        job_id: r.get(0)?,
+                        job_name: r.get(1)?,
+                        kind: r.get(2)?,
+                        ended_at: from_ms(r.get(3)?),
+                        attempts: r.get(4)?,
+                    })
+                },
+            )?
+            .collect()
+        };
+        read().map_err(|e| self.fail(e))
+    }
+
     /// Every row, oldest first.
     pub fn rows(&self) -> Result<Vec<Row>, HistoryError> {
         let read = || -> rusqlite::Result<Vec<Row>> {
@@ -1088,6 +1132,63 @@ mod tests {
                 .interrupted_jobs
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_failed_runs_are_those_whose_last_attempt_failed_since_a_time() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut db = open(dir.path(), at(0)).db;
+        let run = |key: u64, job: &str, n: u32, start: i64, outcome: Ended| {
+            [
+                Record::Started {
+                    key,
+                    attempt: attempt(job, TriggerKind::Schedule, n),
+                    at: at(start),
+                },
+                Record::Ended {
+                    key,
+                    at: at(start + 1),
+                    end: end(outcome),
+                },
+            ]
+        };
+        let mut records = Vec::new();
+        // Failed three times: one failed run of three attempts.
+        records.extend(run(1, "retried", 1, 10, Ended::Failure));
+        records.extend(run(2, "retried", 2, 20, Ended::Failure));
+        records.extend(run(3, "retried", 3, 30, Ended::Failure));
+        // Failed, then succeeded on a retry: recovered.
+        records.extend(run(4, "recovered", 1, 10, Ended::Failure));
+        records.extend(run(5, "recovered", 2, 20, Ended::Success));
+        // Stopped by a guard.
+        records.extend(run(6, "guarded", 1, 40, Ended::Stopped));
+        // Before `since`.
+        records.extend(run(7, "early", 1, 1, Ended::Failure));
+        records.extend(run(8, "fine", 1, 50, Ended::Success));
+        records.push(Record::Started {
+            key: 9,
+            attempt: attempt("cut", TriggerKind::Schedule, 1),
+            at: at(60),
+        });
+        db.store(&records, 90).expect("writes");
+        drop(db);
+        let mut db = open(dir.path(), at(100)).db;
+        db.fail_interrupted().expect("writes");
+        let failed = db.failed_runs(at(5)).expect("reads");
+        let seen: Vec<(&str, u32, Timestamp)> = failed
+            .iter()
+            .map(|f| (f.job_id.as_str(), f.attempts, f.ended_at))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("retried", 3, at(31)),
+                ("guarded", 1, at(41)),
+                ("cut", 1, at(60))
+            ]
+        );
+        assert_eq!(failed[0].job_name, "Job retried");
+        assert_eq!(failed[0].kind, "script");
     }
 
     #[test]

@@ -41,7 +41,8 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIM_SETVERSION, NIN_BALLOONSHOW, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DI_NORMAL, DefWindowProcW,
@@ -55,8 +56,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXSMICON, SM_CYSMICON, SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer,
     SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
     WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_LBUTTONDBLCLK,
-    WM_MEASUREITEM, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_MEASUREITEM, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -77,6 +78,13 @@ const WM_SHOW_SETTINGS: u32 = WM_APP + 5;
 const WM_SUPERVISOR_GONE: u32 = WM_APP + 6;
 const TIMER_IDLE: usize = 1;
 const TIMER_HEARTBEAT: usize = 2;
+const TIMER_DIGEST: usize = 3;
+/// The tray-icon protocol with `NIN_BALLOONUSERCLICK` and `WM_CONTEXTMENU`
+/// (ADR-028).
+const NOTIFYICON_VERSION_4: u32 = 4;
+/// A balloon closed sooner than this after it showed was never seen
+/// (ADR-028).
+const SUPPRESSED_WITHIN: Duration = Duration::from_millis(500);
 /// How often the UI thread tells the supervisor it is alive (DESIGN §12.2).
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
 
@@ -99,6 +107,10 @@ thread_local! {
     /// no other state, so it runs while a handler is busy too: an open menu
     /// isn't a hang.
     static HEARTBEAT: RefCell<Option<crate::watch::Heartbeat>> = const { RefCell::new(None) };
+    /// The text of the box `WM_SHOW_SETTINGS` shows, set by [`Ui::show_box`].
+    /// Not in the state, which a handler may have borrowed when the box's
+    /// message comes.
+    static BOX_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// The menu's labels. A dark menu is owner-drawn, and an item's data is its
@@ -182,6 +194,13 @@ pub enum UiEvent {
     LeaveSafeMode,
     /// The supervisor's pipe broke: nothing restarts the agent any more.
     SupervisorGone,
+    /// The time armed with [`Ui::arm_digest`] has come.
+    DigestDue,
+    /// The user clicked the balloon that was up.
+    NoticeClicked,
+    /// Windows closed the balloon as it showed it (Do not disturb or the
+    /// like): nobody saw it (ADR-028).
+    NoticeSuppressed,
 }
 
 /// The vault's line in the tray menu (DESIGN §6.2, Q22).
@@ -202,6 +221,8 @@ pub struct Ui {
     idle_limit: Cell<Option<Duration>>,
     /// The jobs under "Run Job": id and name.
     jobs: RefCell<Vec<(String, String)>>,
+    /// Failures since the user last looked: the icon's red badge.
+    errors: Cell<bool>,
 }
 
 impl Ui {
@@ -216,6 +237,30 @@ impl Ui {
 
     pub fn set_vault_menu(&self, menu: VaultMenu) {
         self.vault.set(menu);
+    }
+
+    /// Whether there were failures since the user last looked: the icon's
+    /// red badge and its tooltip (docs/specs/notifications.md §4.4). Shown
+    /// once the handler returns.
+    pub fn set_errors(&self, errors: bool) {
+        self.errors.set(errors);
+    }
+
+    /// Shows `text` in an information box once the handler has returned
+    /// (the settings placeholder until M3).
+    pub fn show_box(&self, text: String) {
+        BOX_TEXT.set(Some(text));
+        // SAFETY: a private message with no payload to our own window.
+        let _ = unsafe { PostMessageW(Some(self.hwnd), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Sends [`UiEvent::DigestDue`] once, after `after`; replaces a time
+    /// armed before.
+    pub fn arm_digest(&self, after: Duration) {
+        let ms = after.as_millis().clamp(1_000, u128::from(u32::MAX / 2)) as u32;
+        // SAFETY: a one-shot use of a timer on our own window, killed when
+        // it fires.
+        unsafe { SetTimer(Some(self.hwnd), TIMER_DIGEST, ms, None) };
     }
 
     /// The jobs the tray's "Run Job" menu offers, as (id, name), in the
@@ -340,6 +385,8 @@ struct State {
     safe_mode: bool,
     taskbar_created: u32,
     state_file: PathBuf,
+    /// When the balloon that is up was shown.
+    balloon_shown: Option<std::time::Instant>,
 }
 
 /// Shows the icon and runs the message loop until Exit.
@@ -353,6 +400,7 @@ pub fn run(
         vault: Cell::new(VaultMenu::Missing),
         idle_limit: Cell::new(None),
         jobs: RefCell::new(Vec::new()),
+        errors: Cell::new(false),
     };
     if remove_stale_icon(&options.state_file) {
         on_event(UiEvent::StaleIconRemoved, &ui);
@@ -371,6 +419,7 @@ pub fn run(
         safe_mode: options.safe_mode,
         taskbar_created,
         state_file: options.state_file,
+        balloon_shown: None,
     });
 
     // SAFETY: GetModuleHandleW(None) returns this exe's module.
@@ -465,15 +514,22 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-fn add_icon(hwnd: HWND, tooltip: &str, modify: bool, badge: bool) -> bool {
+/// The badges the icon carries: safe mode's, and the errors'.
+fn badges(state: &State) -> (bool, bool) {
+    (state.safe_mode, state.ui.errors.get())
+}
+
+fn add_icon(hwnd: HWND, tooltip: &str, modify: bool, (safe, errors): (bool, bool)) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     let mut own_icon = load_app_icon();
-    if badge && let Some(icon) = own_icon {
+    if (safe || errors)
+        && let Some(icon) = own_icon
+    {
         // The badged copy replaces the plain one; without it the plain icon
         // stays, and the tooltip and the menu still say so.
-        if let Some(badged) = badged(icon) {
+        if let Some(badged) = badged(icon, safe, errors) {
             // SAFETY: our own icon from load_app_icon, used no more.
             let _ = unsafe { DestroyIcon(icon) };
             own_icon = Some(badged);
@@ -489,6 +545,12 @@ fn add_icon(hwnd: HWND, tooltip: &str, modify: bool, badge: bool) -> bool {
     let op = if modify { NIM_MODIFY } else { NIM_ADD };
     // SAFETY: a fully initialised struct for our own window.
     let done = unsafe { Shell_NotifyIconW(op, &data) }.as_bool();
+    if done && !modify {
+        let mut version = icon_data(hwnd);
+        version.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        // SAFETY: as above; only the version is read.
+        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &version) };
+    }
     if let Some(icon) = own_icon {
         // SAFETY: the shell keeps its own copy of the icon, so ours can go.
         let _ = unsafe { DestroyIcon(icon) };
@@ -520,9 +582,10 @@ fn load_app_icon() -> Option<HICON> {
     Some(HICON(handle.0))
 }
 
-/// The app icon with a warning badge in its lower right quarter, drawn
-/// here so it is sharp at the small-icon size of any DPI (safe mode).
-fn badged(icon: HICON) -> Option<HICON> {
+/// The app icon with safe mode's warning badge in its lower right quarter
+/// and the errors' badge in its upper right, drawn here so they are sharp
+/// at the small-icon size of any DPI.
+fn badged(icon: HICON, safe: bool, errors: bool) -> Option<HICON> {
     // SAFETY: GetSystemMetrics has no preconditions.
     let (cx, cy) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
     let header = BITMAPINFOHEADER {
@@ -555,7 +618,12 @@ fn badged(icon: HICON) -> Option<HICON> {
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
         let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (cx * cy) as usize);
-        draw_badge(pixels, cx as usize, cy as usize);
+        if safe {
+            draw_badge(pixels, cx as usize, cy as usize);
+        }
+        if errors {
+            draw_error_badge(pixels, cx as usize, cy as usize);
+        }
         let mask = CreateBitmap(cx, cy, 1, 1, None);
         let made = CreateIconIndirect(&ICONINFO {
             fIcon: true.into(),
@@ -574,13 +642,7 @@ fn badged(icon: HICON) -> Option<HICON> {
 fn draw_badge(pixels: &mut [u32], w: usize, h: usize) {
     const AMBER: u32 = 0xFF_F0_A0_00;
     const DARK: u32 = 0xFF_20_20_20;
-    // DrawIconEx may leave every alpha at 0 on a DIB that had none: then
-    // whatever it drew is opaque.
-    if pixels.iter().all(|p| p >> 24 == 0) {
-        for p in pixels.iter_mut().filter(|p| **p != 0) {
-            *p |= 0xFF00_0000;
-        }
-    }
+    make_opaque(pixels);
     let r = w.min(h) as f32 * 0.3;
     let (cx, cy) = (w as f32 - r, h as f32 - r);
     let bar = (r * 0.35).max(1.0);
@@ -599,10 +661,47 @@ fn draw_badge(pixels: &mut [u32], w: usize, h: usize) {
     }
 }
 
+/// DrawIconEx may leave every alpha at 0 on a DIB that had none: then
+/// whatever it drew is opaque.
+fn make_opaque(pixels: &mut [u32]) {
+    if pixels.iter().all(|p| p >> 24 == 0) {
+        for p in pixels.iter_mut().filter(|p| **p != 0) {
+            *p |= 0xFF00_0000;
+        }
+    }
+}
+
+/// Draws the errors' badge into 32-bit ARGB pixels, `w` by `h`, rows from
+/// the top: a red disc with a white "×" in the upper right corner.
+fn draw_error_badge(pixels: &mut [u32], w: usize, h: usize) {
+    const RED: u32 = 0xFF_D0_20_20;
+    const WHITE: u32 = 0xFF_FF_FF_FF;
+    make_opaque(pixels);
+    let r = w.min(h) as f32 * 0.3;
+    let (cx, cy) = (w as f32 - r, r);
+    let bar = (r * 0.3).max(0.75);
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            if (dx * dx + dy * dy).sqrt() > r {
+                continue;
+            }
+            let arm = dx.abs().max(dy.abs()) <= r * 0.5;
+            let on_cross = arm
+                && ((dx - dy).abs() <= bar * std::f32::consts::SQRT_2
+                    || (dx + dy).abs() <= bar * std::f32::consts::SQRT_2);
+            pixels[y * w + x] = if on_cross { WHITE } else { RED };
+        }
+    }
+}
+
 fn tooltip_text(state: &State) -> String {
     let mut text = state.tooltip.clone();
     if state.safe_mode {
         text.push_str(" (safe mode)");
+    }
+    if state.ui.errors.get() {
+        text.push_str(" (errors since you last looked)");
     }
     if state.paused {
         text.push_str(" (paused)");
@@ -613,12 +712,18 @@ fn tooltip_text(state: &State) -> String {
     text
 }
 
+/// Whether a balloon that timed out at `now` was never seen: it closed
+/// within [`SUPPRESSED_WITHIN`] of showing (Do not disturb, ADR-028).
+fn was_suppressed(shown: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    shown.is_some_and(|at| now.saturating_duration_since(at) < SUPPRESSED_WITHIN)
+}
+
 /// Calls the agent, then refreshes the tooltip if the vault's state changed.
 fn send(hwnd: HWND, state: &mut State, event: UiEvent) {
-    let before = state.ui.vault.get();
+    let before = (state.ui.vault.get(), state.ui.errors.get());
     (state.on_event)(event, &state.ui);
-    if state.ui.vault.get() != before {
-        add_icon(hwnd, &tooltip_text(state), true, state.safe_mode);
+    if (state.ui.vault.get(), state.ui.errors.get()) != before {
+        add_icon(hwnd, &tooltip_text(state), true, badges(state));
     }
 }
 
@@ -642,7 +747,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     if msg == WM_SHOW_SETTINGS {
-        show_settings_placeholder(hwnd);
+        if let Some(text) = BOX_TEXT.take() {
+            show_box(hwnd, &text);
+        }
         return LRESULT(0);
     }
     if msg == WM_TIMER && wparam.0 == TIMER_HEARTBEAT {
@@ -730,7 +837,7 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
                 // SAFETY: a repeating timer on our own window, for its life.
                 unsafe { SetTimer(Some(hwnd), TIMER_HEARTBEAT, every, None) };
             }
-            if add_icon(hwnd, &tooltip_text(state), false, state.safe_mode) {
+            if add_icon(hwnd, &tooltip_text(state), false, badges(state)) {
                 send(hwnd, state, UiEvent::IconShown);
             }
             let _ = std::fs::write(&state.state_file, (hwnd.0 as isize).to_string());
@@ -749,6 +856,12 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             send(hwnd, state, UiEvent::Wake);
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_DIGEST => {
+            // SAFETY: killing our own window's one-shot timer.
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_DIGEST) };
+            send(hwnd, state, UiEvent::DigestDue);
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_IDLE => {
             if let Some(limit) = state.ui.idle_limit.get() {
                 let age = last_input_age();
@@ -762,11 +875,24 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             LRESULT(0)
         }
         WM_TRAY => {
+            // NOTIFYICON_VERSION_4: the event is the low word, and a
+            // right-click (or the menu key) is WM_CONTEXTMENU.
             let event = (lparam.0 & 0xFFFF) as u32;
-            if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                show_menu(hwnd, state);
-            } else if event == WM_LBUTTONDBLCLK {
-                open_settings(hwnd, state);
+            match event {
+                WM_CONTEXTMENU => show_menu(hwnd, state),
+                WM_LBUTTONDBLCLK => open_settings(hwnd, state),
+                NIN_BALLOONSHOW => state.balloon_shown = Some(std::time::Instant::now()),
+                NIN_BALLOONTIMEOUT => {
+                    let shown = state.balloon_shown.take();
+                    if was_suppressed(shown, std::time::Instant::now()) {
+                        send(hwnd, state, UiEvent::NoticeSuppressed);
+                    }
+                }
+                NIN_BALLOONUSERCLICK => {
+                    state.balloon_shown = None;
+                    send(hwnd, state, UiEvent::NoticeClicked);
+                }
+                _ => {}
             }
             LRESULT(0)
         }
@@ -828,7 +954,7 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
         }
         m if m == state.taskbar_created && m != 0 => {
             // Explorer restarted: the icon is gone and must be added again.
-            if add_icon(hwnd, &tooltip_text(state), false, state.safe_mode) {
+            if add_icon(hwnd, &tooltip_text(state), false, badges(state)) {
                 send(hwnd, state, UiEvent::IconShown);
             }
             LRESULT(0)
@@ -853,22 +979,21 @@ fn beat(hwnd: HWND) {
     }
 }
 
+/// The agent answers with [`Ui::show_box`]: the box is modal, so it opens
+/// outside the handler (WM_SHOW_SETTINGS), and a lock or a sleep while it is
+/// up doesn't wait for it to close.
 fn open_settings(hwnd: HWND, state: &mut State) {
     send(hwnd, state, UiEvent::OpenSettings);
-    // The box is modal, so it opens outside the handler (WM_SHOW_SETTINGS):
-    // a lock or a sleep while it is up must not wait for it to close.
-    // SAFETY: a private message with no payload to our own window.
-    let _ = unsafe { PostMessageW(Some(hwnd), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0)) };
 }
 
-/// The settings placeholder, shown with no state borrowed.
-fn show_settings_placeholder(hwnd: HWND) {
+/// The box of [`Ui::show_box`], shown with no state borrowed.
+fn show_box(hwnd: HWND, text: &str) {
     // SAFETY: a modal box owned by our window; its own loop keeps
     // dispatching this thread's messages, which the handler takes as usual.
     unsafe {
         MessageBoxW(
             Some(hwnd),
-            &HSTRING::from("The settings app arrives in milestone M3."),
+            &HSTRING::from(text),
             &HSTRING::from("Launch Deck"),
             MB_OK | MB_ICONINFORMATION,
         );
@@ -924,7 +1049,7 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         MENU_OPEN_SETTINGS => open_settings(hwnd, state),
         MENU_PAUSE_ALL => {
             state.paused = !state.paused;
-            add_icon(hwnd, &tooltip_text(state), true, state.safe_mode);
+            add_icon(hwnd, &tooltip_text(state), true, badges(state));
             send(hwnd, state, UiEvent::PauseChanged(state.paused));
         }
         MENU_UNLOCK_VAULT => send(hwnd, state, UiEvent::UnlockVault),
@@ -1307,6 +1432,18 @@ mod tests {
     }
 
     #[test]
+    fn a_balloon_gone_within_half_a_second_was_suppressed() {
+        let shown = std::time::Instant::now();
+        let after = |ms| shown + Duration::from_millis(ms);
+        assert!(was_suppressed(Some(shown), after(100)));
+        assert!(was_suppressed(Some(shown), after(499)));
+        assert!(!was_suppressed(Some(shown), after(500)));
+        assert!(!was_suppressed(Some(shown), after(6_500)));
+        // A timeout with no show seen first isn't counted.
+        assert!(!was_suppressed(None, after(100)));
+    }
+
+    #[test]
     fn a_dark_menu_keeps_its_labels() {
         for dark in [false, true] {
             let menu = build_menu(true, VaultMenu::Locked, &[], dark).expect("menu");
@@ -1415,6 +1552,34 @@ mod tests {
                 assert_eq!(GetMenuItemID(menu, 1) as usize, MENU_LEAVE_SAFE_MODE);
                 let _ = DestroyMenu(menu);
             }
+        }
+    }
+
+    #[test]
+    fn the_error_badge_sits_in_the_upper_right_beside_safe_modes() {
+        for size in [16usize, 20, 24, 32] {
+            let mut pixels = vec![0xFF_00_40_C0u32; size * size];
+            draw_error_badge(&mut pixels, size, size);
+            let at = |x: usize, y: usize| pixels[y * size + x];
+            assert_eq!(at(0, 0), 0xFF_00_40_C0, "{size}: the top left is the icon");
+            assert_eq!(
+                at(size - 1, size - 1),
+                0xFF_00_40_C0,
+                "{size}: the bottom right is left for safe mode"
+            );
+            let r = size as f32 * 0.3;
+            let middle = (
+                (size as f32 - r - 0.5).round() as usize,
+                (r - 0.5).round() as usize,
+            );
+            assert_eq!(at(middle.0, middle.1), 0xFF_FF_FF_FF, "{size}: the cross");
+            let red = pixels.iter().filter(|&&p| p == 0xFF_D0_20_20).count();
+            assert!(red >= size, "{size}: {red} red pixels");
+            // Both badges at once don't overlap.
+            let mut both = vec![0xFF_00_40_C0u32; size * size];
+            draw_badge(&mut both, size, size);
+            draw_error_badge(&mut both, size, size);
+            assert!(both.contains(&0xFF_F0_A0_00) && both.contains(&0xFF_D0_20_20));
         }
     }
 

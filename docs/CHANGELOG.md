@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- The daily error digest: at start and daily at `digest_time`, failures of today and yesterday grouped by job type, as one tray notification; nothing to report shows nothing (FEAT-0031)
+- Per-job failure notices (`notify = { on_failure = true }`, or `[notify] on_each_failure`), at most one per job per hour, counting the failures held back; the error is shown redacted, as the history keeps it (FEAT-0031)
+- The tray icon shows a red badge and says "(errors since you last looked)" after a failure; Open Settings or a click on the toast lists the failures and clears it (FEAT-0031)
+- `config.toml [notify]`: `digest`, `digest_time`, `on_each_failure`; `state\notify.toml` keeps the last digest and the last look (FEAT-0031, ADR-037)
+- The tray uses `NOTIFYICON_VERSION_4`: the menu opens on `WM_CONTEXTMENU`, and toast clicks and suppressed balloons reach the agent (FEAT-0031)
 - The scheduler no longer wakes with nothing to do after a spurious wake-up of its condition variable (BUG-0001)
 - **The supervisor** (FEAT-0030): `LaunchDeck.exe` with no option now starts the agent and watches it. After a crash, or 30 s without a heartbeat, it writes a crash report and starts the agent again after 1, 2, 5, 10, then 30 s, and the startup sequence goes on where it stopped. `--agent` is the agent alone, for debugging (ADR-036, question 60)
 - **Safe mode** (FEAT-0030): three crashes within two minutes start Launch Deck in safe mode, where nothing runs unless you start it. The tray icon carries a badge, a notice names the jobs that were running, and **Leave Safe Mode** in the tray menu starts it normally. `--safe-mode` starts in it (questions 61–63)

@@ -222,7 +222,7 @@ All of it lives in `launchdeck-platform-win` (§17).
 
 ### 5.5 Tray, notifications and session events
 
-- Tray icon with state: idle, running, error since last look, vault locked, safe mode.
+- Tray icon with state: idle, running, error since last look, vault locked, safe mode. Until the state icons of M3, safe mode is an amber badge in the lower right and "error since last look" a red one in the upper right (§13.3).
 - **Run Job ▸** in the tray menu lists the enabled jobs by name, in `jobs.toml` order, and starts a manual run of the one chosen: one attempt, never retried, gated by its dependencies like any run ([docs/specs/runner.md](specs/runner.md)). With no enabled job the item is disabled, not hidden. A name over 48 characters is cut in the middle (FEAT-0036).
 - **Notifications** use the tray icon's balloon (`NIF_INFO`), which Windows 10/11 shows as a toast without registering an AppUserModelID — registering one would be a registry write outside the data folder. Clicking it opens the relevant page of Settings. **✔ Spike 6 (ADR-028), Windows 11:**
   - The toast shows with the app icon for about 6.5 s and stays in the notification centre.
@@ -477,6 +477,7 @@ LaunchDeckData\
 ├── state\
 │   ├── launchdeck.db      # run history + sync state (SQLite)
 │   ├── startup-journal.toml
+│   ├── notify.toml        # last digest shown, last look at the failures (ADR-037)
 │   └── last-good\         # config.toml + jobs.toml after 5 min crash-free
 ├── logs\                  # one rolling file per category (§13)
 ├── crash\                 # crash reports (§12.3)
@@ -659,7 +660,9 @@ The idea: "User will be notified if there is an error of each item type for that
 - **When:** at agent start (covering since the last digest shown) and daily at `digest_time` (default 09:00), per `config.toml [notify]`.
 - **What:** failures grouped by **job type** (mount, sync, script macro, input macro, keep-awake, vault) for **today** and **yesterday**: "Yesterday: 2 sync jobs failed (Work → NAS ×3 attempts), 1 script failed. Today: no errors." Runs that failed and later succeeded on retry are counted as recovered, not failed.
 - **How:** one tray balloon; clicking opens History filtered to those runs. Nothing to report → no notification.
-- Optional per-job **notify on failure** for jobs where a day is too long to wait.
+- Optional per-job **notify on failure** for jobs where a day is too long to wait, at most **one per job per hour**; failures held back are counted into that job's next notice and into the digest (Q66).
+- **The tray keeps the news** (Q67): after a failure the icon carries a red badge with a white × in its upper right, and the tooltip adds "(errors since you last looked)". Open Settings, or a click on a failure toast, shows the failures since the user last looked and clears it (Q64, Q65).
+- **Until M3** the History page is a box listing the failures since the user last looked. The two times the digest needs, the last digest shown and the last look, are kept in `state\notify.toml` (ADR-037). The rules in full: [specs/notifications.md](specs/notifications.md).
 
 ### 13.4 Privacy
 

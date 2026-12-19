@@ -4,6 +4,7 @@
 
 mod cli;
 mod mounts;
+mod notices;
 mod scheduling;
 mod shares;
 mod startup;
@@ -279,18 +280,20 @@ fn agent(args: AgentArgs) -> ExitCode {
             .collect::<Vec<_>>(),
     );
     farewell.beat();
-    let (history, cut_off) = match start_history(&started, safe_mode) {
-        Ok(h) => h,
-        Err(e) => {
-            tracing::error!("the run history can't be used: {e:#}");
-            started.log.flush(Duration::from_secs(5));
-            report(
-                &mut farewell,
-                &format!("Launch Deck can't use its run history. {e:#}"),
-            );
-            return ExitCode::FAILURE;
-        }
-    };
+    let failures = std::sync::Arc::new(notices::FailureFeed::default());
+    let (history, cut_off, failed) =
+        match start_history(&started, safe_mode, std::sync::Arc::clone(&failures)) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::error!("the run history can't be used: {e:#}");
+                started.log.flush(Duration::from_secs(5));
+                report(
+                    &mut farewell,
+                    &format!("Launch Deck can't use its run history. {e:#}"),
+                );
+                return ExitCode::FAILURE;
+            }
+        };
     farewell.beat();
     // What the user is told once the icon is up (docs/specs/supervisor.md §4.5).
     let mut notice = restarted.then(|| {
@@ -307,6 +310,19 @@ fn agent(args: AgentArgs) -> ExitCode {
             .collect();
         notice_text(safe_mode, &names, started.config.recovery)
     });
+    let mut notices = notices::Notices::new(
+        started.config.notify,
+        started.dd.join("state"),
+        failed,
+        failures,
+        started
+            .jobs
+            .jobs
+            .iter()
+            .filter(|j| j.notify_on_failure)
+            .map(|j| j.id.clone())
+            .collect(),
+    );
     if safe_mode {
         // Only manual runs: no trigger fires, so no startup sequence and no
         // catch-up runs either. The history kept the scheduled jobs'
@@ -398,8 +414,12 @@ fn agent(args: AgentArgs) -> ExitCode {
                 if let Some(jobs) = menu_jobs.take() {
                     ui.set_jobs(jobs);
                 }
+                notices.ready(ui);
                 if let Some((title, text)) = notice.take() {
+                    // After the digest: a balloon replaces the one that is up,
+                    // and why it restarted matters more.
                     ui.notify(title, &text);
+                    notices.other_shown();
                 }
                 vault.ready(ui);
             }
@@ -436,7 +456,20 @@ fn agent(args: AgentArgs) -> ExitCode {
             UiEvent::UnlockVault => vault.open_window(ui),
             UiEvent::LockVault => vault.lock(ui, LockReason::Tray),
             UiEvent::Idle => vault.lock(ui, LockReason::Idle),
-            UiEvent::Wake => vault.collect(ui),
+            UiEvent::Wake => {
+                vault.collect(ui);
+                notices.collect(ui);
+            }
+            UiEvent::OpenSettings => {
+                tracing::info!("open settings (placeholder until M3)");
+                notices.open_settings(ui);
+            }
+            UiEvent::NoticeClicked => {
+                tracing::info!("a notice was clicked");
+                notices.clicked(ui);
+            }
+            UiEvent::NoticeSuppressed => notices.suppressed(),
+            UiEvent::DigestDue => notices.digest_due(ui),
             UiEvent::VaultWindow(e) => vault.window_event(e, ui),
             other => {
                 tracing::info!("{}", ui_event_text(&other));
@@ -447,8 +480,12 @@ fn agent(args: AgentArgs) -> ExitCode {
                     UiEvent::Resumed => {
                         vault.resumed(ui);
                         scheduling.clock_moved(ClockMove::Resumed);
+                        notices.clock_moved(ui);
                     }
-                    UiEvent::ClockChanged => scheduling.clock_moved(ClockMove::Changed),
+                    UiEvent::ClockChanged => {
+                        scheduling.clock_moved(ClockMove::Changed);
+                        notices.clock_moved(ui);
+                    }
                     _ => {}
                 }
             }
@@ -523,7 +560,12 @@ fn notice_text(
 fn start_history(
     started: &Started,
     safe_mode: bool,
-) -> anyhow::Result<(scheduling::HistoryPart, Vec<String>)> {
+    failures: std::sync::Arc<notices::FailureFeed>,
+) -> anyhow::Result<(
+    scheduling::HistoryPart,
+    Vec<String>,
+    Vec<launchdeck_core::notify::FailedRun>,
+)> {
     let now = jiff::Timestamp::now();
     let scheduled: Vec<&str> = started
         .jobs
@@ -558,6 +600,15 @@ fn start_history(
             }
         );
     }
+    // For the digest and the tray's error state (docs/specs/notifications.md
+    // §4.1): the last two days' failed runs, the interrupted ones included.
+    let failed = begun
+        .db
+        .failed_runs(jiff::Timestamp::now() - launchdeck_core::notify::KEEP)
+        .unwrap_or_else(|e| {
+            tracing::warn!("the failed runs couldn't be read for the digest: {e}");
+            Vec::new()
+        });
     let (db, since, mounts) = (begun.db, begun.since, begun.mounts);
     let (journal, startup) = if safe_mode {
         (None, launchdeck_core::scheduler::Startup::default())
@@ -594,8 +645,10 @@ fn start_history(
             mounts,
             redactor: redactor(&started.exe, &started.dd, &started.config),
             startup,
+            failures,
         },
         begun.interrupted_jobs,
+        failed,
     ))
 }
 
@@ -615,6 +668,9 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::SessionEnding => "Windows is ending the session",
         UiEvent::LeaveSafeMode => "leave safe mode chosen",
         UiEvent::SupervisorGone => "the supervisor is gone",
+        UiEvent::DigestDue => "the error digest is due",
+        UiEvent::NoticeClicked => "a notice was clicked",
+        UiEvent::NoticeSuppressed => "a notice was suppressed",
         UiEvent::Ready
         | UiEvent::RunJob(_)
         | UiEvent::UnlockVault

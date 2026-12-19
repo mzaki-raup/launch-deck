@@ -1291,4 +1291,29 @@ works, and a heartbeat on a request pipe must share its thread and its
 security checks. The process handle alone: a frozen agent would never be
 noticed.
 
+---
 
+## ADR-037 · `state\notify.toml`: when the digest was shown and the user last looked
+
+**Status:** Accepted (owner, 2026-12-19; ROADMAP questions 64–67) · **Milestone:** M1 · **Item:** FEAT-0031
+
+**Context.** The digest covers what happened since the last digest shown,
+and the tray's error state lasts until the user opens Settings (ADR-028).
+Both must survive a restart, or every crash and logon would repeat the
+digest and forget that the user had looked.
+
+**Decision.** A small TOML file in the data folder's `state\`, format 1,
+with two UTC timestamps, `last_digest` and `looked_at`, written whole and
+atomically by the agent's UI thread. A damaged file is set aside as
+`notify.toml.bad` and counts as missing.
+
+**Consequences.** No new dependency and no write outside the data folder.
+The run history stays the only record of the failures themselves. The write
+and its flush run on the UI thread, at most a few times a day (a digest, a
+look); on a slow USB stick that can hold the message loop for a moment.
+Accepted for a file of two lines; if it is ever seen, the write moves to a
+runner thread.
+
+**Rejected.** A table in `launchdeck.db`: the history thread owns that
+connection (ADR-033), and two timestamps don't justify a request channel
+to it.

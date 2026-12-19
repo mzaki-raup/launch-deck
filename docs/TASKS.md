@@ -126,7 +126,7 @@ Refs: FEAT-0005
 ```
 Version : v0.0.1
 Features : FEAT-0037
-Bugs : BUG-0002
+Bugs : BUG-0003
 Change Request : CR-0002
 ```
 
@@ -595,18 +595,19 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Notes:** 2026-12-19. Test: the decision logic is tested in `launchdeck-supervisor` with a scripted agent that panics (exit 101), crashes, hangs, stops on purpose and asks to leave safe mode, on a pretend clock; the app tests that a panic gets no second report; resume itself is FEAT-0029's journal, tested there, and was seen here in the running app; `watch` is tested with real `cmd` child processes that write, stay silent, or are joined by a stranger on the pipe. Gate: 320 passed, 6 ignored. App, on a scratch folder with four startup jobs: killing the agent mid-sequence restarted it after 1 s and the sequence went on with only the unfinished job; three kills within two minutes started safe mode (backoff 1, 2, 5 s; the third restart showed no notice, inside the 10-minute gap); a frozen agent (`NtSuspendProcess`) was ended after 30 s with a "stopped answering" crash report and restarted after 10 s; the owner saw the badge, the tooltip, the two menu lines, Leave Safe Mode starting a normal agent, and Exit ending both processes; no `Run` value written. **Not checked:** the resume with a mount job in the sequence ("without mounting twice") — a mount is idempotent since FEAT-0026, but no container was mounted in this check.
 
 ### FEAT-0031 · The daily error digest and per-job failure notifications
-- **State:** Pending · **Spec:** docs/DESIGN.md §13.3 · ADR-013, ADR-028 · **Milestone:** M1
+- **State:** Completed · **Spec:** docs/specs/notifications.md · docs/DESIGN.md §13.3 · ADR-013, ADR-028, ADR-037 · ROADMAP Q64–Q67 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0025
-- [ ] The digest at start and daily at 09:00 (Q13); nothing to report means no notification
-- [ ] Opt-in per-job failure notices, rate-limited
-- [ ] `NOTIFYICON_VERSION_4`; a click on the toast opens the page it's about (the placeholder until M3)
-- [ ] A timeout within 0.5 s of showing counts as suppressed: logged, not repeated
-- [ ] News never lives only in a notification: the tray keeps its "error since you last looked" state
-- [ ] Test: digest content and timing; rate limits; the suppression rule
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a failing job produces the digest toast and the tray error state; Do not disturb leaves the tray state in place
-- [ ] Docs: DESIGN §13.3 · CHANGELOG · CHECKLIST
+- [x] The digest at start and daily at 09:00 (Q13); nothing to report means no notification
+- [x] Opt-in per-job failure notices, rate-limited
+- [x] `NOTIFYICON_VERSION_4`; a click on the toast opens the page it's about (the placeholder until M3)
+- [x] A timeout within 0.5 s of showing counts as suppressed: logged, not repeated
+- [x] News never lives only in a notification: the tray keeps its "error since you last looked" state
+- [x] Test: digest content and timing; rate limits; the suppression rule
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `--data-dir ./tmp-data` — a failing job produces the digest toast and the tray error state; Do not disturb leaves the tray state in place
+- [x] Docs: DESIGN §13.3 · CHANGELOG · CHECKLIST
+- **Notes:** Built 2026-12-19 from the owner's answers (ROADMAP Q64–Q67) and `docs/specs/notifications.md`. **Tests (new):** the digest's grouping by day and type, attempts, "and N more", a quiet yesterday left out and nothing since the last digest; the next digest time across a year end and a DST change (by reusing the daily schedule); one notice per job per hour, counting what it held back; `notify.toml` round trip and a damaged file set aside; the failed runs of the history (last attempt, failure or stopped, interrupted ones by start time); `[notify]` defaults and a bad time; the error badge's corner; the 0.5 s suppression rule; the notice text and the bounded feed. **Gate, 2026-12-19:** all five commands exit 0, 339 passed / 6 ignored. **App, debug build, scratch folder, 2026-12-19:** a startup job with `exit 3` failed for good after 4 attempts and showed its own notice; the start's digest said "nothing to report" (nothing yet); the daily digest fired at the set minute (21:07) and `notify.toml` kept the time; after a restart the start's digest named the two failures since. The hourly limit held back three later notices (logged). The owner saw the red badge and the tooltip, and with Do not disturb on ran a failing job: no toast, the badge stayed. A toast click reached the agent (logged; the "looked at" time saved); the failures box was seen by the owner when opened by a tray double-click (sent to the agent's window by me, as the shell does), and the badge went. **Not seen:** a "suppressed" line: under Do not disturb Windows 11 put the balloon quietly in the notification centre with no early timeout, so the 0.5 s rule is tested but wasn't triggered live. One Open Settings click from the owner's menu didn't reach the agent (nothing logged; no menu or box open afterwards); the same handler then worked from a double-click, and Run Job from the same menu worked minutes before, so the cause wasn't found. BUG-0001 was found by this item's gate. **Review (`rust-reviewer`), 2026-12-19:** no must-fix. Fixed: a doc comment left on the wrong function; the failed-runs query now narrows by `started_at` (indexed, a week before `since`) before its per-run subquery; a notice's error is redacted as the history stores it, since Windows keeps toasts; spec §9 and §4.4 corrected (the feed uses `UiEvent::Wake`; the start's error state reads the last 48 h); ADR-037 notes the write on the UI thread. Filed: the lost menu click as BUG-0002. Left: a `digest_time` in a DST gap rests on the daily schedule's own tests; a notice's error is cut at 255 characters without an ellipsis; the restart notice at start replaces that start's digest (the badge keeps the news). Completed 2026-12-19, with BUG-0002 open.
 
 ### FEAT-0032 · The perf-smoke tool and the budgets in CI
 - **State:** Pending · **Spec:** docs/DESIGN.md §15 · **Milestone:** M1
@@ -681,6 +682,17 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [x] App: n/a beyond the gate: an extra wake-up isn't visible, only counted. The fixed scheduler ran FEAT-0031's app check (a startup job with its retries, manual runs, the daily digest) with nothing out of place
 - [x] Docs: CHANGELOG · GOTCHAS
 - **Notes:** `Condvar::wait` and `wait_timeout` may return with no notify (std documents spurious wake-ups). The thread then read the clock and planned again with nothing due: harmless for runs, but a wake-up the budget forbids (DESIGN §15), and the existing test caught it now and then. **Gate, 2026-12-19:** all five commands exit 0 (339 passed / 6 ignored). Completed 2026-12-19.
+
+### BUG-0002 · An Open Settings click from the tray menu didn't reach the agent once
+- **State:** Pending · **Spec:** docs/DESIGN.md §5.5 · docs/specs/notifications.md · ADR-028 · **Milestone:** M1
+- **Branch:** feat/m1-job-engine
+- **Source:** FEAT-0031's app check, 2026-12-19
+- [ ] Test: reproduce it: Open Settings from the menu, repeated, with the log open; first find the conditions
+- [ ] Fix
+- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [ ] App: `--data-dir ./tmp-data`: Open Settings from the menu opens the box every time
+- [ ] Docs: CHANGELOG · GOTCHAS
+- **Notes:** The owner chose Open Settings once and nothing was logged ("open settings" is logged at once by the handler), and afterwards no menu and no box of the agent's was open. Minutes before, Run Job from the same menu worked, and minutes after, a double-click posted to the agent's window opened the box. Suspects (guesses): the right-click path is new in FEAT-0031 (`NOTIFYICON_VERSION_4`, `WM_CONTEXTMENU`, `WM_RBUTTONUP` no longer handled), and `add_icon` ignores the result of `NIM_SETVERSION`: if the shell refused version 4, a right-click would come as `WM_RBUTTONUP` and open nothing, though Run Job worked from the same icon. Or the menu closed without a choice. `launchdeck-platform-win` has no logging, so a refused version can't be logged there without a new dependency (ADR); it can be handed to the agent instead.
 
 ## Backlog
 

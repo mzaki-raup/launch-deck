@@ -60,6 +60,9 @@ pub struct HistoryPart {
     pub redactor: Redactor,
     /// The startup jobs this start runs first (docs/specs/startup.md).
     pub startup: Startup,
+    /// Where runs that failed for good go: the digest and the notices
+    /// (docs/specs/notifications.md).
+    pub failures: Arc<crate::notices::FailureFeed>,
 }
 
 impl Scheduling {
@@ -78,6 +81,7 @@ impl Scheduling {
             mounts,
             redactor,
             startup,
+            failures,
         } = history;
         match TimeZone::try_system() {
             Ok(tz) => tracing::info!(
@@ -118,10 +122,12 @@ impl Scheduling {
             .map(|j| (j.id.clone(), (j.name.clone(), kind(j))))
             .collect();
         let recorder = history.recorder();
+        let notice_redactor = redactor.clone();
         let on_event = move |event: Event| {
             log(&event);
             record_event(&event, &names, &recorder);
             journal_event(&event, &recorder);
+            failure_event(&event, &names, &notice_redactor, &failures);
             if let Event::Run(RunEvent::Start(request)) = event {
                 match start.try_send(request) {
                     Ok(()) | Err(TrySendError::Disconnected(_)) => {}
@@ -674,6 +680,43 @@ fn output_text(out: &ChildOutput, forms: &[SecretString]) -> Option<String> {
         text.push_str(&mask(stream, forms));
     }
     (!text.is_empty()).then_some(text)
+}
+
+/// A run that failed for good goes to the digest and the notices
+/// (docs/specs/notifications.md §4.1), its error redacted as the history
+/// stores it: Windows keeps a toast in its notification centre.
+fn failure_event(
+    event: &Event,
+    names: &HashMap<String, (String, &'static str)>,
+    redactor: &Redactor,
+    to: &crate::notices::FailureFeed,
+) {
+    let Event::Run(RunEvent::Ended {
+        request,
+        outcome,
+        retry_at: None,
+    }) = event
+    else {
+        return;
+    };
+    let error = match outcome {
+        RunOutcome::Failure { error, .. } => error.clone(),
+        RunOutcome::Stopped { reason } => format!("stopped by a guard: {reason}"),
+        _ => return,
+    };
+    let (name, kind) = names
+        .get(&request.job_id)
+        .map_or((request.job_id.as_str(), "job"), |(n, k)| (n.as_str(), *k));
+    to.push(crate::notices::Failure {
+        run: launchdeck_core::notify::FailedRun {
+            job_id: request.job_id.clone(),
+            job_name: name.to_string(),
+            kind: kind.to_string(),
+            ended_at: Timestamp::now(),
+            attempts: request.attempt,
+        },
+        error: redactor.apply(&error),
+    });
 }
 
 /// The scheduler's own rows: a run a dependency blocked, and a missed time

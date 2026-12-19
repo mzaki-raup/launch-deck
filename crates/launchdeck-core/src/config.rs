@@ -47,6 +47,8 @@ pub struct Config {
     pub general: GeneralSettings,
     #[serde(default)]
     pub recovery: RecoverySettings,
+    #[serde(default)]
+    pub notify: NotifySettings,
 }
 
 impl Default for Config {
@@ -60,6 +62,7 @@ impl Default for Config {
             history: HistorySettings::default(),
             general: GeneralSettings::default(),
             recovery: RecoverySettings::default(),
+            notify: NotifySettings::default(),
         }
     }
 }
@@ -92,6 +95,76 @@ impl Default for GeneralSettings {
 
 fn default_start_delay() -> std::time::Duration {
     std::time::Duration::from_secs(10)
+}
+
+/// `[notify]` (DESIGN §10.3, §13.3; docs/specs/notifications.md §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotifySettings {
+    #[serde(default)]
+    pub digest: DigestWhen,
+    /// The daily digest's local time.
+    #[serde(default = "default_digest_time", deserialize_with = "clock_time")]
+    pub digest_time: crate::schedule::TimeOfDay,
+    /// A notice for every job's failure, not only those that ask for one.
+    #[serde(default)]
+    pub on_each_failure: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        Self {
+            digest: DigestWhen::default(),
+            digest_time: default_digest_time(),
+            on_each_failure: false,
+        }
+    }
+}
+
+/// When the error digest is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DigestWhen {
+    Off,
+    OnStart,
+    Daily,
+    #[default]
+    OnStartAndDaily,
+}
+
+impl DigestWhen {
+    pub fn at_start(self) -> bool {
+        matches!(self, Self::OnStart | Self::OnStartAndDaily)
+    }
+
+    pub fn daily(self) -> bool {
+        matches!(self, Self::Daily | Self::OnStartAndDaily)
+    }
+}
+
+fn default_digest_time() -> crate::schedule::TimeOfDay {
+    crate::schedule::TimeOfDay { hour: 9, minute: 0 }
+}
+
+/// A local time as `"HH:MM"`.
+fn clock_time<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::schedule::TimeOfDay, D::Error> {
+    let text = String::deserialize(d)?;
+    let bad = || {
+        serde::de::Error::custom(format!(
+            "\"{text}\" isn't a time of day as \"HH:MM\", such as \"09:00\""
+        ))
+    };
+    let (h, m) = text.split_once(':').ok_or_else(bad)?;
+    if h.len() != 2 || m.len() != 2 {
+        return Err(bad());
+    }
+    let (hour, minute): (u8, u8) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+    if hour > 23 || minute > 59 {
+        return Err(bad());
+    }
+    Ok(crate::schedule::TimeOfDay { hour, minute })
 }
 
 /// `[recovery]` (DESIGN §10.3, §12.3; docs/specs/supervisor.md §5): when
@@ -378,6 +451,38 @@ mod tests {
                 .general
                 .dismount_on_exit
         );
+    }
+
+    #[test]
+    fn notify_has_the_designs_defaults_and_refuses_a_time_that_isnt_one() {
+        let n = Config::default().notify;
+        assert_eq!(n.digest, DigestWhen::OnStartAndDaily);
+        assert_eq!(
+            n.digest_time,
+            crate::schedule::TimeOfDay { hour: 9, minute: 0 }
+        );
+        assert!(!n.on_each_failure);
+        let set = parse(
+            "[notify]\ndigest = \"daily\"\ndigest_time = \"18:30\"\non_each_failure = true\n",
+            "config.toml",
+        )
+        .expect("parses")
+        .notify;
+        assert!(set.digest.daily() && !set.digest.at_start());
+        assert_eq!(
+            set.digest_time,
+            crate::schedule::TimeOfDay {
+                hour: 18,
+                minute: 30
+            }
+        );
+        assert!(set.on_each_failure);
+        for bad in ["\"9:00\"", "\"25:00\"", "\"09:60\"", "\"nine\""] {
+            let e = parse(&format!("[notify]\ndigest_time = {bad}\n"), "config.toml")
+                .expect_err("refused");
+            assert!(e.to_string().contains("HH:MM"), "{e}");
+        }
+        assert!(parse("[notify]\ndigest = \"hourly\"\n", "config.toml").is_err());
     }
 
     #[test]
