@@ -293,8 +293,10 @@ mod tests {
             &shares,
             &job(MountAction::Mount, r"\\192.0.2.1\share", Some(system)),
         );
-        // No reachability wait: nothing was sent.
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let took = started.elapsed();
+        // The refusal comes before the reachability check, so this outcome
+        // already says nothing was sent; it is checked first, so a slow run
+        // below says which case it was (BUG-0003).
         let (retryable, error) = failure(outcome);
         assert!(!retryable);
         assert!(
@@ -302,6 +304,12 @@ mod tests {
             "{error}"
         );
         assert!(shares.ours.lock().expect("lock").is_empty());
+        // No reachability wait: nothing was sent.
+        assert!(
+            took < Duration::from_secs(1),
+            "refused as expected, but the letter and connection checks took {} ms",
+            took.as_millis()
+        );
     }
 
     #[test]

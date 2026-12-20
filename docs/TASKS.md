@@ -708,7 +708,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Notes:** The owner chose Open Settings once and nothing was logged ("open settings" is logged at once by the handler), and afterwards no menu and no box of the agent's was open. Minutes before, Run Job from the same menu worked, and minutes after, a double-click posted to the agent's window opened the box. Suspects (guesses): the right-click path is new in FEAT-0031 (`NOTIFYICON_VERSION_4`, `WM_CONTEXTMENU`, `WM_RBUTTONUP` no longer handled), and `add_icon` ignores the result of `NIM_SETVERSION`: if the shell refused version 4, a right-click would come as `WM_RBUTTONUP` and open nothing, though Run Job worked from the same icon. Or the menu closed without a choice. `launchdeck-platform-win` has no logging, so a refused version can't be logged there without a new dependency (ADR); it can be handed to the agent instead.
 
 ### BUG-0003 · The drive-letter share test took over 1 s on GitHub's hosted runner
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.2 · ADR-025 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.2 · ADR-025 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Source:** GitHub CI run 50579137973 for `c408a62`, 2026-12-20
 - [ ] Test: find which case it was: the letter check was slow, or `\\192.0.2.1` was asked after all (the reachability wait is 2 s)
@@ -717,6 +717,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] CI: green on both forges
 - [ ] Docs: CHANGELOG · GOTCHAS
 - **Notes:** `shares::tests::a_letter_something_else_holds_is_refused_before_any_server_is_asked` (`apps/launchdeck/src/shares.rs`) failed on `assert!(started.elapsed() < Duration::from_secs(1))`, the test's proof that no server was asked. It passes locally, on Forgejo, and on every earlier GitHub run. The assert prints neither the time nor the outcome, and it comes before the outcome checks, so the failure can't say which case it was. Changing the test needs the owner's OK. The failed job was re-run on 2026-12-20 and passed, so the failure doesn't reproduce on demand.
+  - **2026-12-20, the test now says which case (owner's choice, keeping the 1 s bound):** the outcome is checked first, and the timing assert comes last and prints the time in ms. The refusal (`share::before` → `Refuse`) returns before `reachable` is called, so an outcome of "is in use by" proves no server was asked; a failure of the time alone then means the letter check (`veracrypt::letter`) and Windows' connection list (`wnet::connections`) were slow on that runner. GitHub's log of the failed attempt gives no per-test time: the test ran in parallel with process-spawning tests (PowerShell, timeouts), and its outcome wasn't reached. Gate green after the change (355 passed / 6 ignored). **Open:** the Test box until a run shows the case; then the Fix, which is the owner's call if it's only the time (the bound is a test property, not the product's).
 
 ## Backlog
 
