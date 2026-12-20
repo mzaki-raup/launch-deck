@@ -462,6 +462,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "perf-smoke"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "launchdeck-core",
+ "launchdeck-platform-win",
+ "launchdeck-vault",
+ "secrecy",
+ "tempfile",
+]
+
+[[package]]
 name = "phc"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

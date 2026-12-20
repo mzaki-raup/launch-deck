@@ -705,7 +705,7 @@ No secret ever reaches a log: vault values are `secrecy` types; mount command li
 | Real-time pass latency after the quiet period | < 1 s to start copying |
 | Binary size | < 12 MB release (LTO, `strip = true`) |
 
-A `perf-smoke` test (from M1) runs the agent with a fixed `jobs.toml` for 60 s and samples `GetProcessMemoryInfo` and CPU time; CI fails above budget + 20 %.
+The `perf-smoke` tool (`tools/perf-smoke`, FEAT-0032) checks the agent's idle rows on a release build, in CI on both forges. It fills a new data folder with ten script jobs (eight scheduled six hours away, so nothing falls due while measured, and two manual) and a vault that this PC unlocks without asking (ADR-016), starts `LaunchDeck.exe` through its supervisor, so the 5 s heartbeat is included, waits for the agent to log that it unlocked the vault on this PC (at most 60 s), then lets it settle for 15 s. It then samples the agent's private working set (`GetProcessMemoryInfo`) once a second and its CPU time (`GetProcessTimes`) over 60 s, and fails when the peak is over 20 MB + 20 % or the CPU share over 0.2 % + 20 %, or when the HKCU `Run` value changed. CPU is counted as a share of four cores' time whatever the machine has, and MB are MiB, as Task Manager counts them. The supervisor's numbers are printed but not judged. A restarted agent fails the run.
 
 ---
 

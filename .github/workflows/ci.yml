@@ -84,13 +84,29 @@ jobs:
         if: steps.ws.outputs.has_cargo == 'true'
         run: |
           $ErrorActionPreference = "Stop"
-          cargo build --release --locked -p launchdeck
+          cargo build --release --locked -p launchdeck -p perf-smoke
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
           Get-Item target/release/LaunchDeck.exe | Select-Object FullName, Length
 
       - name: Smoke test the executable
         if: steps.ws.outputs.has_cargo == 'true'
         run: pwsh -NoProfile -File scripts/smoke-test.ps1 -Exe target/release/LaunchDeck.exe
+
+      # DESIGN §15's idle budget (FEAT-0032): the agent, started through its
+      # supervisor on a scratch folder with ten jobs and the vault unlocked,
+      # is measured for a minute and fails above budget + 20 %.
+      - name: Idle budget (perf-smoke)
+        if: steps.ws.outputs.has_cargo == 'true'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+          $dir = Join-Path $base "ld-perf-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+          try {
+            & target/release/perf-smoke.exe --exe target/release/LaunchDeck.exe --data-dir $dir
+            if ($LASTEXITCODE -ne 0) { throw "perf-smoke failed (exit $LASTEXITCODE)" }
+          } finally {
+            Remove-Item -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue
+          }
 
   linux:
     # Every crate except launchdeck-platform-win, and the crates that depend

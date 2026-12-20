@@ -8,6 +8,7 @@ members = [
     "crates/launchdeck-macro",
     "crates/launchdeck-supervisor",
     "crates/launchdeck-vault",
+    "tools/perf-smoke",
 ]
 
 # The version lives here and only here; scripts/update-version.ps1 moves it.

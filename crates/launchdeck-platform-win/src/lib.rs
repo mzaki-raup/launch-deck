@@ -20,6 +20,8 @@ pub mod keypipe;
 #[cfg(windows)]
 mod os_version;
 #[cfg(windows)]
+pub mod process;
+#[cfg(windows)]
 pub mod share;
 #[cfg(windows)]
 pub mod system;

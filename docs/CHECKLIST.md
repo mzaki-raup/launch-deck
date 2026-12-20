@@ -59,7 +59,7 @@ Last updated: 2026-12-13
 | Startup sequence, journal, Start with Windows | In-Progress | FEAT-0029: built and tested; in the agent the startup jobs ran in dependency order, a kill mid-sequence was gone on from at the next start, Exit closed the journal, and the real `Run` value was written, fixed after a move, left for another copy and removed. **Not checked: an actual logon, and logoff/shutdown**, which need the owner |
 | Supervisor and safe mode | In-Progress | FEAT-0030: built; see the item for what was checked |
 | Error digest and notifications | Completed | FEAT-0031 (BUG-0002 open: one lost menu click): the digest at start and daily, per-job notices one per hour, the tray's error badge, the failures box until M3. **Not seen:** a suppressed balloon under Do not disturb (Windows 11 kept it quietly) |
-| Secret-leak test, perf-smoke in CI | In-Progress |FEAT-0021, FEAT-0032 |
+| Secret-leak test, perf-smoke in CI | In-Progress | FEAT-0021 (Completed). FEAT-0032: `tools/perf-smoke` built and tested; on this PC the agent idles at 2.7 MB and 0.007 % CPU with ten jobs and the vault unlocked, and only the heartbeat wakes it; waiting on its first CI runs |
 
 ## M2 — Sync engine
 > **Exit criteria:** to be confirmed when M2 starts.

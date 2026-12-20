@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 
 ## Unreleased
 
+- `tools/perf-smoke`: starts a release `LaunchDeck.exe` with ten jobs and the vault unlocked, measures the agent's private working set and CPU for 60 s, and fails above DESIGN §15's budget + 20 %; it runs in CI on both forges (FEAT-0032)
 - The daily error digest: at start and daily at `digest_time`, failures of today and yesterday grouped by job type, as one tray notification; nothing to report shows nothing (FEAT-0031)
 - Per-job failure notices (`notify = { on_failure = true }`, or `[notify] on_each_failure`), at most one per job per hour, counting the failures held back; the error is shown redacted, as the history keeps it (FEAT-0031)
 - The tray icon shows a red badge and says "(errors since you last looked)" after a failure; Open Settings or a click on the toast lists the failures and clears it (FEAT-0031)

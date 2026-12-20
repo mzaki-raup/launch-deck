@@ -1,0 +1,25 @@
+[package]
+name = "perf-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The idle budget check of DESIGN §15 (FEAT-0032): it starts LaunchDeck.exe
+# through its supervisor on a scratch data folder and measures the agent.
+[[bin]]
+name = "perf-smoke"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = "1.1"
+launchdeck-core = { path = "../../crates/launchdeck-core" }
+launchdeck-platform-win = { path = "../../crates/launchdeck-platform-win" }
+launchdeck-vault = { path = "../../crates/launchdeck-vault" }
+secrecy = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

@@ -41,6 +41,9 @@ the two would fight.
   fixture found in the self-test's data folder, crash report or output fails it
 - `cargo deny check`
 - a release build, then `scripts/smoke-test.ps1`
+- `perf-smoke` (`tools/perf-smoke`, FEAT-0032): the agent's idle memory and
+  CPU for a minute with ten jobs and the vault unlocked, against DESIGN §15's
+  budget + 20 %
 
 The smoke test checks four things:
 

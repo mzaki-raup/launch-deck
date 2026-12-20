@@ -101,6 +101,19 @@ it and its output can land after the next prompt. Pipe it to wait:
 .\LaunchDeck.exe --self-test | Out-Host
 ```
 
+To check the idle budget (DESIGN §15) on a release build, give `perf-smoke` a
+folder that doesn't exist yet, inside `tmp-data` so git ignores it (delete it
+before the next run). It runs for about 90 s, and needs no other Launch Deck
+running in your session, since a second copy hands over to the first:
+
+```powershell
+cargo build --release -p launchdeck -p perf-smoke
+```
+
+```powershell
+.\target\release\perf-smoke.exe --exe .\target\release\LaunchDeck.exe --data-dir .\tmp-data\perf
+```
+
 ## Restrictions and non-goals
 
 - No CRDT or Operational Transformation sync: those merge edits inside one
