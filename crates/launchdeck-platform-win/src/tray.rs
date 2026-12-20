@@ -24,6 +24,9 @@ use windows::Win32::Graphics::Gdi::{
     DeleteObject, DrawTextW, ExcludeClipRect, FillRect, GetDC, GetTextExtentPoint32W, HFONT,
     HGDIOBJ, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
@@ -45,15 +48,16 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DI_NORMAL, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DispatchMessageW, DrawIconEx, FindWindowW, GA_ROOT, GWLP_USERDATA,
-    GetAncestor, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HICON, HMENU,
-    ICONINFO, IDI_APPLICATION, IMAGE_ICON, InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer,
-    LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW,
-    MFS_CHECKED, MFS_ENABLED, MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA,
-    MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND, MSG, MessageBoxW,
-    NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SM_CXSMICON, SM_CYSMICON, SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer,
+    AllowSetForegroundWindow, CREATESTRUCTW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
+    DI_NORMAL, DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, DrawIconEx, FindWindowW,
+    GA_ROOT, GWLP_USERDATA, GetAncestor, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowThreadProcessId, HICON, HMENU, ICONINFO, IDI_APPLICATION,
+    IMAGE_ICON, InsertMenuItemW, IsDialogMessageW, IsWindow, KillTimer, LR_DEFAULTCOLOR, LoadIconW,
+    LoadImageW, MB_ICONINFORMATION, MB_OK, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_ENABLED,
+    MFS_GRAYED, MFT_OWNERDRAW, MFT_SEPARATOR, MFT_STRING, MIIM_DATA, MIIM_FTYPE, MIIM_ID,
+    MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_BACKGROUND, MSG, MessageBoxW, NONCLIENTMETRICSW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+    SM_CYSMICON, SPI_GETNONCLIENTMETRICS, SetForegroundWindow, SetMenuInfo, SetTimer,
     SetWindowLongPtrW, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
     WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DRAWITEM, WM_ENDSESSION, WM_LBUTTONDBLCLK,
     WM_MEASUREITEM, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE,
@@ -76,6 +80,9 @@ const WM_SHOW_SETTINGS: u32 = WM_APP + 5;
 /// The supervisor's pipe broke: posted, so the agent hears of it outside a
 /// busy handler.
 const WM_SUPERVISOR_GONE: u32 = WM_APP + 6;
+/// `--vault-add` handed over, with no payload: the agent opens its own
+/// add-entry window, so no secret crosses processes (FEAT-0033).
+const WM_VAULT_ADD: u32 = WM_APP + 7;
 const TIMER_IDLE: usize = 1;
 const TIMER_HEARTBEAT: usize = 2;
 const TIMER_DIGEST: usize = 3;
@@ -167,6 +174,8 @@ pub enum UiEvent {
     PauseChanged(bool),
     /// A second launch handed over to this one.
     SecondLaunch,
+    /// `--vault-add` handed over: open the add-entry window.
+    VaultAdd,
     SessionLocked,
     SessionUnlocked,
     Suspending,
@@ -366,12 +375,32 @@ pub fn end_heartbeat(last: u8) {
 /// Asks a running instance to come forward (it opens Settings). Returns
 /// whether one was found.
 pub fn hand_over_to_running_instance() -> bool {
-    // SAFETY: a valid class-name literal; no window name.
-    let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
+    hand_over_to(WINDOW_CLASS, WM_HANDOVER)
+}
+
+/// Asks the running agent to open its add-entry window (`--vault-add`).
+/// Returns whether one was found.
+pub fn hand_over_vault_add() -> bool {
+    hand_over_to(WINDOW_CLASS, WM_VAULT_ADD)
+}
+
+/// Posts `msg`, with no payload, to the first window of `class`.
+fn hand_over_to(class: PCWSTR, msg: u32) -> bool {
+    // SAFETY: a valid class name; no window name.
+    let Ok(hwnd) = (unsafe { FindWindowW(class, PCWSTR::null()) }) else {
         return false;
     };
-    // SAFETY: posting a private message to a window of our own class.
-    unsafe { PostMessageW(Some(hwnd), WM_HANDOVER, WPARAM(0), LPARAM(0)) }.is_ok()
+    let mut pid = 0;
+    // SAFETY: asking which process owns that window; then letting it come to
+    // the front, which Windows allows only because this process was just
+    // started by the user.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+    }
+    // SAFETY: posting a private message with no payload to a window of our
+    // own class.
+    unsafe { PostMessageW(Some(hwnd), msg, WPARAM(0), LPARAM(0)) }.is_ok()
 }
 
 /// The agent's handler for UI events.
@@ -422,6 +451,10 @@ pub fn run(
         balloon_shown: None,
     });
 
+    // The vault add window's Browse uses the shell's file dialog, a COM
+    // object; this thread is its apartment for the agent's life.
+    // SAFETY: once, on the UI thread, before any COM call.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
     // SAFETY: GetModuleHandleW(None) returns this exe's module.
     let instance = unsafe { GetModuleHandleW(None)? };
     let class = WNDCLASSW {
@@ -793,6 +826,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             | WM_TIMER
             | WM_TRAY
             | WM_HANDOVER
+            | WM_VAULT_ADD
             | WM_WTSSESSION_CHANGE
             | WM_POWERBROADCAST
             | WM_TIMECHANGE
@@ -899,6 +933,10 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
         WM_HANDOVER => {
             send(hwnd, state, UiEvent::SecondLaunch);
             open_settings(hwnd, state);
+            LRESULT(0)
+        }
+        WM_VAULT_ADD => {
+            send(hwnd, state, UiEvent::VaultAdd);
             LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
@@ -1429,6 +1467,15 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_hand_over_with_no_window_to_take_it_says_so() {
+        // A class nothing registers, so a running agent is never asked.
+        assert!(!hand_over_to(
+            w!("LaunchDeckTestNoSuchWindow-5f1c9e"),
+            WM_VAULT_ADD
+        ));
     }
 
     #[test]

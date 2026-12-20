@@ -101,6 +101,15 @@ it and its output can land after the next prompt. Pipe it to wait:
 .\LaunchDeck.exe --self-test | Out-Host
 ```
 
+To add a container's password or keyfile, or a secret for scripts, to the
+vault before the settings app exists, run this while Launch Deck is running.
+It opens Launch Deck's own window for it; nothing secret goes on the command
+line:
+
+```powershell
+.\LaunchDeck.exe --vault-add
+```
+
 To check the idle budget (DESIGN §15) on a release build, give `perf-smoke` a
 folder that doesn't exist yet, inside `tmp-data` so git ignores it (delete it
 before the next run). It runs for about 90 s, and needs no other Launch Deck

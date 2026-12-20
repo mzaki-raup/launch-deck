@@ -1,5 +1,6 @@
 //! The agent's vault (DESIGN §6.2, FEAT-0020): unlocking at start, the unlock
-//! and create windows, Lock Vault, and auto-lock.
+//! and create windows, Lock Vault, auto-lock, and the add window
+//! (`--vault-add`, FEAT-0033).
 //!
 //! Everything here runs on the UI thread except the work that takes time or
 //! touches files (the KDF, DPAPI, saving), which runs on a named worker
@@ -19,6 +20,7 @@ use launchdeck_platform_win::vault_window::{self, VaultWindow, VaultWindowEvent,
 use launchdeck_vault::{Backoff, Credential, KdfParams, RecoveryKey, Vault, VaultError};
 use secrecy::{ExposeSecret, SecretString};
 
+use crate::vault_add::{self, Problem};
 use crate::vault_desk::{self, Answer, Given, Refused, Situation, VaultDesk};
 
 /// What the agent does about the vault when it starts (Q22).
@@ -106,6 +108,16 @@ enum Done {
         on_this_pc: bool,
         error: VaultError,
     },
+    /// An entry was added and saved; the vault comes back with it.
+    Added {
+        vault: Vault,
+        id: String,
+    },
+    /// An entry wasn't added; the vault comes back unchanged.
+    NotAdded {
+        vault: Vault,
+        problem: Problem,
+    },
     /// The worker panicked; nothing was unlocked.
     Stopped,
 }
@@ -148,6 +160,11 @@ pub struct VaultUi {
     /// The unlock window was closed since the vault was last unlocked, so
     /// no run opens it again.
     declined: bool,
+    /// The add window (`--vault-add`), while open.
+    add_window: Option<VaultWindow>,
+    /// `--vault-add` came while the vault was locked: open the add window
+    /// once it unlocks (owner, 2026-12-20).
+    add_after_unlock: bool,
 }
 
 impl VaultUi {
@@ -185,6 +202,8 @@ impl VaultUi {
             desk: Arc::new(VaultDesk::default()),
             started: false,
             declined: false,
+            add_window: None,
+            add_after_unlock: false,
         }
     }
 
@@ -204,12 +223,17 @@ impl VaultUi {
                 session_locked: self.session_locked,
             };
             let reply = match vault_desk::answer(now, request.waited) {
-                Answer::Give => self
-                    .vault
-                    .as_ref()
-                    .and_then(|v| v.entry(&request.entry))
-                    .ok_or(Refused::NoEntry)
-                    .and_then(|e| Given::of(e, request.want)),
+                Answer::Give => match self.vault.as_ref() {
+                    // The worker has it while it saves an added entry.
+                    None => {
+                        self.desk.keep_waiting(request.ticket);
+                        continue;
+                    }
+                    Some(v) => v
+                        .entry(&request.entry)
+                        .ok_or(Refused::NoEntry)
+                        .and_then(|e| Given::of(e, request.want)),
+                },
                 Answer::NoVault => Err(Refused::NoVault),
                 Answer::Locked => Err(Refused::Locked),
                 Answer::Wait => {
@@ -295,10 +319,118 @@ impl VaultUi {
     }
 
     pub fn lock(&mut self, ui: &Ui, reason: LockReason) {
+        self.add_after_unlock = false;
+        if let Some(w) = self.add_window.take() {
+            // Its fields go with it: nothing typed is left behind the lock.
+            vault_window::close(w);
+            tracing::info!(target: "vault", "the add-entry window closed because the vault locked");
+        }
         if self.drop_key(reason) {
             self.set_state(self.state, ui);
             tracing::info!("vault locked: {}", reason.text());
         }
+    }
+
+    /// `--vault-add` handed over: the add window, after an unlock when the
+    /// vault is locked or missing (FEAT-0033).
+    pub fn add_entry(&mut self, ui: &Ui) {
+        if let Some(w) = self.add_window {
+            vault_window::bring_forward(w);
+            return;
+        }
+        if self.state == VaultState::Unlocked && !self.working {
+            self.open_add_window(ui);
+            return;
+        }
+        self.add_after_unlock = true;
+        if let Some(w) = self.window {
+            vault_window::bring_forward(w);
+        } else if self.working {
+            // An unlock or a save is running; the add window follows it.
+        } else if self.state == (VaultState::Locked { by_user: false })
+            && self.settings.unlock == UnlockMode::ThisPc
+            && self.saved_on_this_pc()
+            && !self.session_locked
+        {
+            self.unlock_on_this_pc(ui);
+        } else {
+            self.open_window(ui);
+        }
+    }
+
+    fn open_add_window(&mut self, ui: &Ui) {
+        self.add_after_unlock = false;
+        match vault_window::open_add_entry(ui) {
+            Ok(w) => self.add_window = Some(w),
+            Err(e) => {
+                tracing::error!(target: "vault", "the add-entry window couldn't open: {e}");
+            }
+        }
+    }
+
+    /// Save in the add window: checked here, then read, added and saved on
+    /// the worker, which has the vault meanwhile.
+    fn save_entry(&mut self, entry: vault_window::NewEntry, ui: &Ui) {
+        let Some(window) = self.add_window else {
+            return;
+        };
+        if self.working {
+            vault_window::set_status(
+                window,
+                "Still busy with the vault. Save again in a moment.",
+                false,
+            );
+            return;
+        }
+        let prepared = match vault_add::prepare(entry) {
+            Ok(p) => p,
+            Err(problem) => {
+                self.not_added(window, &problem);
+                return;
+            }
+        };
+        let Some(mut vault) = self.vault.take() else {
+            vault_window::set_status(
+                window,
+                "The vault is locked. Unlock it from the tray, then save again.",
+                false,
+            );
+            return;
+        };
+        vault_window::set_status(window, "Saving…", true);
+        let path = self.path.clone();
+        let id = prepared.id().to_string();
+        let started = self.spawn(ui.waker(), move || {
+            match vault_add::add_entry(&mut vault, prepared, &path) {
+                Ok(()) => Done::Added { vault, id },
+                Err(problem) => Done::NotAdded { vault, problem },
+            }
+        });
+        if !started {
+            // The vault went with the work that never started: it's locked
+            // now. The window stays, saying so.
+            self.set_state(VaultState::Locked { by_user: false }, ui);
+            vault_window::set_status(
+                window,
+                "Something went wrong saving the entry, and the vault locked. Unlock it from the tray, then save again.",
+                false,
+            );
+        }
+    }
+
+    /// A `--vault-add` that came while a save ran, after its window closed.
+    fn add_requested_meanwhile(&mut self, ui: &Ui) {
+        if self.add_after_unlock && self.add_window.is_none() {
+            self.open_add_window(ui);
+        }
+    }
+
+    fn not_added(&self, window: VaultWindow, problem: &Problem) {
+        tracing::info!(target: "vault", "a vault entry wasn't added: {}", problem.text);
+        if problem.clear_passwords {
+            vault_window::clear_passwords(window);
+        }
+        vault_window::set_status(window, &problem.text, false);
     }
 
     /// The lock itself: dropping the vault zeroizes its key and every
@@ -402,8 +534,14 @@ impl VaultUi {
         match event {
             VaultWindowEvent::Cancelled => {
                 self.window = None;
+                self.add_after_unlock = false;
                 // Closed without unlocking: runs aren't to open it again.
                 self.declined = matches!(self.state, VaultState::Locked { .. });
+            }
+            VaultWindowEvent::AddEntry(entry) => self.save_entry(entry, ui),
+            VaultWindowEvent::AddCancelled => {
+                self.add_window = None;
+                tracing::info!(target: "vault", "the add-entry window was closed without saving");
             }
             VaultWindowEvent::RecoveryKeyDone => {
                 tracing::info!(target: "vault", "the recovery key was shown and confirmed written down");
@@ -557,7 +695,10 @@ impl VaultUi {
                     error,
                 } => {
                     tracing::warn!(target: "vault", "this PC's saved key didn't unlock the vault: {error}");
-                    if self.needed || self.settings.unlock == UnlockMode::AskAtLogon {
+                    if self.needed
+                        || self.add_after_unlock
+                        || self.settings.unlock == UnlockMode::AskAtLogon
+                    {
                         self.open_window(ui);
                     }
                 }
@@ -565,10 +706,33 @@ impl VaultUi {
                     on_this_pc: false,
                     error,
                 } => self.failed(&error),
+                Done::Added { vault, id } => {
+                    self.vault = Some(vault);
+                    tracing::info!("vault entry added: {id}");
+                    if let Some(w) = self.add_window.take() {
+                        vault_window::close(w);
+                    }
+                    self.add_requested_meanwhile(ui);
+                }
+                Done::NotAdded { vault, problem } => {
+                    self.vault = Some(vault);
+                    if let Some(w) = self.add_window {
+                        self.not_added(w, &problem);
+                    }
+                    self.add_requested_meanwhile(ui);
+                }
                 Done::Stopped => {
                     tracing::error!(target: "vault", "the vault worker stopped unexpectedly");
                     if let Some(w) = self.window {
                         vault_window::set_status(w, WORKER_FAILED, false);
+                    }
+                    // A worker that stopped while saving an entry had the
+                    // vault: it's gone, so the vault is locked now.
+                    if self.state == VaultState::Unlocked && self.vault.is_none() {
+                        self.set_state(VaultState::Locked { by_user: false }, ui);
+                        if let Some(w) = self.add_window.take() {
+                            vault_window::close(w);
+                        }
                     }
                 }
             }
@@ -606,6 +770,16 @@ impl VaultUi {
                 }
                 None
             }
+            Done::Added { vault, id } => {
+                drop(vault);
+                tracing::info!("vault entry added: {id}; the vault locked meanwhile");
+                None
+            }
+            Done::NotAdded { vault, problem } => {
+                drop(vault);
+                tracing::info!(target: "vault", "a vault entry wasn't added ({}); the vault locked meanwhile", problem.text);
+                None
+            }
             other => Some(other),
         }
     }
@@ -617,6 +791,9 @@ impl VaultUi {
         self.set_state(VaultState::Unlocked, ui);
         if let Some(w) = self.window.take() {
             vault_window::close(w);
+        }
+        if self.add_after_unlock {
+            self.open_add_window(ui);
         }
     }
 

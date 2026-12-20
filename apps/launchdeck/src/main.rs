@@ -9,6 +9,7 @@ mod scheduling;
 mod shares;
 mod startup;
 mod supervising;
+mod vault_add;
 mod vault_desk;
 mod vault_ui;
 
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
             launchdeck_platform_win::attach_parent_console();
             self_test(cli.data_dir)
         }
+        Mode::VaultAdd => vault_add(),
         Mode::Default => supervising::run(cli.data_dir, false, cli.safe_mode),
         Mode::Autostart => supervising::run(cli.data_dir, true, cli.safe_mode),
         Mode::Agent => agent(AgentArgs {
@@ -155,6 +157,21 @@ impl Drop for Farewell {
             self.say();
         }
     }
+}
+
+/// `--vault-add`: asks the running agent to open its add-entry window, so no
+/// secret crosses processes (FEAT-0033, Q19).
+fn vault_add() -> ExitCode {
+    if launchdeck_platform_win::tray::hand_over_vault_add() {
+        return ExitCode::SUCCESS;
+    }
+    let text = "Launch Deck isn't running. Start it, then run --vault-add again.";
+    if launchdeck_platform_win::attach_parent_console() {
+        eprintln!("{text}");
+    } else {
+        launchdeck_platform_win::show_error(TITLE, text);
+    }
+    ExitCode::FAILURE
 }
 
 /// The agent: it sits in the tray until Exit (DESIGN §3, §5.5).
@@ -471,6 +488,7 @@ fn agent(args: AgentArgs) -> ExitCode {
             UiEvent::NoticeSuppressed => notices.suppressed(),
             UiEvent::DigestDue => notices.digest_due(ui),
             UiEvent::VaultWindow(e) => vault.window_event(e, ui),
+            UiEvent::VaultAdd => vault.add_entry(ui),
             other => {
                 tracing::info!("{}", ui_event_text(&other));
                 match other {
@@ -659,6 +677,7 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
         UiEvent::OpenSettings => "open settings (placeholder until M3)",
         UiEvent::PauseChanged(_) => "pause all changed",
         UiEvent::SecondLaunch => "a second launch handed over",
+        UiEvent::VaultAdd => "--vault-add handed over",
         UiEvent::SessionLocked => "session locked",
         UiEvent::SessionUnlocked => "session unlocked",
         UiEvent::Suspending => "suspending",

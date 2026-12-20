@@ -37,6 +37,18 @@ M1 has no Vault page yet:
   creates a vault when there's none, and `--vault-add` opens a small window
   that adds one entry through the agent. A secret never goes on a command
   line. The crate's API is the same whichever surface calls it.
+- **The add window** (FEAT-0033, owner's answers 2026-12-20):
+  - `--vault-add` posts the running agent's window a message with no
+    payload; the agent opens the window itself. Locked or no vault: the
+    unlock (or create) window comes first, then the add window.
+  - Fields: entry type (Container or Generic Secret), id, and for a
+    container volume (with Browse), password typed twice, keyfile (with
+    Browse, read by the agent, at most 1 MiB), PIM and hash; for a generic
+    secret its value; notes.
+  - An id already in the vault is refused; changing or removing an entry
+    waits for the Vault page. The keyfile is read and the vault saved on
+    the vault worker, never on the UI thread, and the id is checked then.
+  - Locking the vault closes the window, and what was typed goes with it.
 
 ## 4. The vault
 
@@ -167,7 +179,7 @@ exhaust memory.
 | `keyfile` | base64 string, up to 1 MiB of bytes (VeraCrypt reads no more than the first 1 MiB) | yes. The keyfile served over the pipe (ADR-024) |
 | `keyfile_paths` | array of paths | no. Keyfiles kept as files |
 | `pim` | integer | no. It's on VeraCrypt's command line anyway |
-| `hash` | string | no |
+| `hash` | string | no. The add window offers `sha512`, `sha256`, `whirlpool` and `streebog` (VeraCrypt 1.25.9's `/hash` values), or none, and VeraCrypt tries each. `ripemd160` isn't offered: 1.26 dropped it |
 
 A container needs a `password`, a `keyfile`, or both.
 

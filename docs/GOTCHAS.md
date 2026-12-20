@@ -130,6 +130,8 @@ an entry here once a spike or a bug actually shows the symptom.
 - **A struct with `ZeroizeOnDrop` can't use `..Default::default()`.** It implements `Drop`, so struct-update syntax is error E0509. Build it from `default()` and assign the fields one by one.
 - **Don't put the flags byte in a key wrap's associated data.** Adding a recovery key flips it, and re-sealing the password wrap needs the password KEK, which a DPAPI unlock never has. The body's seal covers the whole header anyway (docs/specs/vault.md §4.2).
 - **Build a changed vault header aside and swap it in only when every step worked.** `rewrap_password` set the salt and KDF parameters before deriving the key; a failed derive left them in memory, and the next save wrote a vault no credential opened, then a second save pushed the good copy out of `.bak`.
+- **A folder where `vault.ldv` should be doesn't make a save fail.** The save renames `vault.ldv` to `.bak`, and a folder renames as well as a file; the test then "failed to fail". Give the vault a path whose folder doesn't exist instead (FEAT-0033).
+- **A status line that can name a path needs room, or the reason is cut off.** The add window's refusal of a long keyfile path stopped at "…too-big.key is". Cut the path in the middle (`tray::shorten_middle`) and give the line three lines (FEAT-0033).
 - **A `toml` parse error quotes the text around it.** In the decrypted vault body that's a secret, so keep only the line number.
 
 ## Secure Mounts and Network Shares

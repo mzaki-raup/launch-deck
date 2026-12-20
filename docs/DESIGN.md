@@ -95,6 +95,7 @@
 | `--safe-mode` | The supervisor (or, with `--agent`, the agent alone) in safe mode: every trigger off except manual; nothing runs by itself (§12.3). |
 | `--run "<job name or id>"` | Ask the running agent to run a job now; exit 0 when it was queued. Starts nothing itself. |
 | `--dismount-all` | Ask the running agent to dismount every container (the panic action). |
+| `--vault-add` | Ask the running agent to open its **Add a Vault Entry** window (a hand-over message with no payload, so no secret crosses processes); unlocks or creates the vault first when needed. With no agent running, says so and exits 1. Refuses `--data-dir`. Replaced by the Vault page in M3 (Q19, FEAT-0033). |
 | `--self-test` | Headless smoke check for CI and the gate: resolve the data folder, start logging, load and validate `config.toml` and `jobs.toml`, open the state database, round-trip a vault in memory with a test password, plan a dry-run sync between two temporary folders, run a `cmd /c echo` macro, exit non-zero on any failure. No window, no tray icon, no real mount. One flushed line per check, named before its verdict. |
 | `--version`, `--help` | Print and exit. |
 

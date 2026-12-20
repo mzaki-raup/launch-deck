@@ -1,5 +1,6 @@
 //! The vault's small windows on the agent's UI thread (DESIGN §6.2, Q17,
-//! Q20–Q24): unlock, create, and show the recovery key once.
+//! Q20–Q24): unlock, create, show the recovery key once, and add an entry
+//! (`--vault-add`, FEAT-0033).
 //!
 //! Plain Win32 controls, laid out in DIPs and scaled by the window's DPI
 //! (the process is per-monitor aware, ADR-027). The window never blocks: it
@@ -31,27 +32,34 @@ use windows::Win32::Graphics::Gdi::{
     RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SelectObject, SetBkColor, SetBkMode, SetTextColor,
     TRANSPARENT,
 };
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON,
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON, SetWindowTheme,
 };
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, SystemParametersInfoForDpi,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
+use windows::Win32::UI::Shell::{
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog,
+    SIGDN_FILESYSPATH,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BM_SETSTYLE, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON,
-    BS_OWNERDRAW, BS_PUSHBUTTON, CREATESTRUCTW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID,
-    DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_READONLY,
-    GWL_EXSTYLE, GWLP_USERDATA, GetClientRect, GetDlgCtrlID, GetDlgItem, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, HMENU, KillTimer, NONCLIENTMETRICSW, PostMessageW,
-    RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
-    WM_ERASEBKGND, WM_GETFONT, WM_NCCREATE, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION,
-    WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE,
+    BS_OWNERDRAW, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE,
+    CBS_DROPDOWNLIST, CREATESTRUCTW, CreateWindowExW, DC_HASDEFID, DM_GETDEFID, DefWindowProcW,
+    DestroyWindow, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NUMBER, ES_PASSWORD,
+    ES_READONLY, ES_WANTRETURN, GWL_EXSTYLE, GWLP_USERDATA, GetClientRect, GetDlgCtrlID,
+    GetDlgItem, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU,
+    KillTimer, NONCLIENTMETRICSW, PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE,
+    SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND,
+    WM_GETFONT, WM_NCCREATE, WM_SETFONT, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use zeroize::Zeroizing;
@@ -66,7 +74,29 @@ const ID_CONFIRM: i32 = 11;
 const ID_REMEMBER: i32 = 12;
 const ID_RECOVERY: i32 = 13;
 const ID_WRITTEN: i32 = 14;
+const ID_TYPE: i32 = 20;
+const ID_ENTRY_ID: i32 = 21;
+const ID_VOLUME: i32 = 22;
+const ID_VOLUME_BROWSE: i32 = 23;
+const ID_KEYFILE: i32 = 24;
+const ID_KEYFILE_BROWSE: i32 = 25;
+const ID_PIM: i32 = 26;
+const ID_HASH: i32 = 27;
+const ID_VALUE: i32 = 28;
+const ID_NOTES: i32 = 29;
 const TIMER_WAIT: usize = 1;
+
+/// The add window's hash choices: the label, and the value given to
+/// VeraCrypt's `/hash`. "Any" leaves the field out, and VeraCrypt tries each.
+/// VeraCrypt 1.25.9's command line takes these; RIPEMD-160 is left out
+/// because 1.26 dropped it (docs/specs/vault.md §4.4).
+pub const HASHES: [(&str, Option<&str>); 5] = [
+    ("Any (VeraCrypt Tries Each)", None),
+    ("SHA-512", Some("sha512")),
+    ("SHA-256", Some("sha256")),
+    ("Whirlpool", Some("whirlpool")),
+    ("Streebog", Some("streebog")),
+];
 
 thread_local! {
     /// The vault windows open on this (the UI) thread, for [`is_vault_window`].
@@ -108,6 +138,36 @@ pub enum VaultWindowEvent {
     Cancelled,
     /// The recovery key window closed after "I Have Written It Down".
     RecoveryKeyDone,
+    /// Save in the add window, with what was typed. The window stays open
+    /// until the agent closes it.
+    AddEntry(NewEntry),
+    /// The add window was closed without saving.
+    AddCancelled,
+}
+
+/// What the add window's fields held. No `Debug`: it holds secrets. Checked
+/// by the agent, which reads the keyfile and saves.
+pub struct NewEntry {
+    pub id: String,
+    pub notes: SecretString,
+    pub kind: NewEntryKind,
+}
+
+pub enum NewEntryKind {
+    Container {
+        volume: String,
+        password: SecretString,
+        /// "Type It Again".
+        confirm: SecretString,
+        /// The keyfile's path, read by the agent; empty for none.
+        keyfile: String,
+        /// As typed; empty for none.
+        pim: String,
+        hash: Option<&'static str>,
+    },
+    GenericSecret {
+        value: SecretString,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,15 +175,33 @@ enum Mode {
     Unlock,
     Create,
     Recovery,
+    Add,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Text,
+    /// A password field.
     Edit,
     Check,
+    /// A button on the bottom row.
     Button,
     Key,
+    /// A plain text field.
+    Field,
+    /// A multi-line text field.
+    Notes,
+    Combo,
+    /// A button beside the field before it.
+    Browse,
+}
+
+/// Which entry type an add window's control belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    All,
+    Container,
+    Generic,
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +210,7 @@ struct Control {
     kind: Kind,
     /// Height in DIPs.
     height: i32,
+    group: Group,
 }
 
 struct State {
@@ -143,6 +222,8 @@ struct State {
     mono: HFONT,
     wait_left: u32,
     wait_text: String,
+    /// The add window shows a container's fields, not a generic secret's.
+    container: bool,
 }
 
 /// An open vault window.
@@ -204,13 +285,45 @@ fn recovery_key_text(key: &str) -> Zeroizing<Vec<u16>> {
     text
 }
 
+/// Opens the add-entry window (`--vault-add`, FEAT-0033). What the user does
+/// reaches the agent as `UiEvent::VaultWindow`.
+pub fn open_add_entry(ui: &Ui) -> windows::core::Result<VaultWindow> {
+    let hwnd = create(
+        ui.hwnd(),
+        Mode::Add,
+        w!("Add a Vault Entry — Launch Deck"),
+        false,
+    )?;
+    fill_combo(hwnd, ID_TYPE, &["Container", "Generic Secret"]);
+    let hashes: Vec<&str> = HASHES.iter().map(|(label, _)| *label).collect();
+    fill_combo(hwnd, ID_HASH, &hashes);
+    Ok(VaultWindow(hwnd))
+}
+
+/// Brings an open vault window to the front.
+pub fn bring_forward(window: VaultWindow) {
+    // SAFETY: our own window.
+    let _ = unsafe { SetForegroundWindow(window.0) };
+}
+
+/// Clears the add window's password fields, after they didn't match.
+pub fn clear_passwords(window: VaultWindow) {
+    for id in [ID_PASSWORD, ID_CONFIRM] {
+        if let Some(c) = control(window.0, id) {
+            // SAFETY: clearing our own edit control.
+            let _ = unsafe { SetWindowTextW(c, w!("")) };
+        }
+    }
+    focus(window.0, ID_PASSWORD);
+}
+
 /// Shows a line under the fields; `busy` disables the main button while the
 /// agent works. Ends any wrong-password wait.
 pub fn set_status(window: VaultWindow, text: &str, busy: bool) {
     let hwnd = window.0;
-    let Some(status) = with_state(hwnd, |s| {
+    let Some((status, mode)) = with_state(hwnd, |s| {
         s.wait_left = 0;
-        s.status
+        (s.status, s.mode)
     }) else {
         return;
     };
@@ -220,7 +333,7 @@ pub fn set_status(window: VaultWindow, text: &str, busy: bool) {
         let _ = SetWindowTextW(status, &HSTRING::from(text));
     }
     enable(hwnd, ID_OK, !busy);
-    if !busy {
+    if !busy && mode != Mode::Add {
         focus(hwnd, ID_PASSWORD);
     }
 }
@@ -275,6 +388,7 @@ fn create(
         mono: HFONT::default(),
         wait_left: 0,
         wait_text: String::new(),
+        container: true,
     });
     let ptr = Box::into_raw(state);
     // SAFETY: a top-level window of our class; the state pointer is stored in
@@ -316,10 +430,10 @@ fn create(
     }
     focus(
         hwnd,
-        if mode == Mode::Recovery {
-            ID_WRITTEN
-        } else {
-            ID_PASSWORD
+        match mode {
+            Mode::Recovery => ID_WRITTEN,
+            Mode::Add => ID_ENTRY_ID,
+            Mode::Unlock | Mode::Create => ID_PASSWORD,
         },
     );
     Ok(hwnd)
@@ -334,8 +448,15 @@ fn build_controls(hwnd: HWND, mode: Mode, offer_remember: bool) {
         Mode::Recovery => {
             "This recovery key opens the vault if you forget the master password. Print it or write it down and keep it somewhere safe: it won't be shown again."
         }
+        Mode::Add => {
+            "Add a container's password or keyfile, or a secret for scripts. A job names the entry by its id."
+        }
     };
-    let intro_height = if mode == Mode::Unlock { 20 } else { 52 };
+    let intro_height = match mode {
+        Mode::Unlock => 20,
+        Mode::Add => 36,
+        Mode::Create | Mode::Recovery => 52,
+    };
     add(hwnd, Kind::Text, 0, intro, intro_height);
     match mode {
         Mode::Unlock | Mode::Create => {
@@ -356,13 +477,17 @@ fn build_controls(hwnd: HWND, mode: Mode, offer_remember: bool) {
             add(hwnd, Kind::Key, ID_PASSWORD, "", 52);
             add(hwnd, Kind::Check, ID_WRITTEN, "I Have Written It Down", 22);
         }
+        Mode::Add => build_add_controls(hwnd),
     }
-    let status = add(hwnd, Kind::Text, 0, "", 34);
+    // The add window's messages can name a path: room for three lines.
+    let status_height = if mode == Mode::Add { 52 } else { 34 };
+    let status = add(hwnd, Kind::Text, 0, "", status_height);
     with_state(hwnd, |s| s.status = status);
     let ok = match mode {
         Mode::Unlock => "Unlock",
         Mode::Create => "Create",
         Mode::Recovery => "Done",
+        Mode::Add => "Save",
     };
     add(hwnd, Kind::Button, ID_OK, ok, 26);
     if mode != Mode::Recovery {
@@ -372,7 +497,80 @@ fn build_controls(hwnd: HWND, mode: Mode, offer_remember: bool) {
     }
 }
 
+fn build_add_controls(hwnd: HWND) {
+    use Group::{Container, Generic};
+    add(hwnd, Kind::Text, 0, "Entry Type", 18);
+    add(hwnd, Kind::Combo, ID_TYPE, "", 24);
+    add(hwnd, Kind::Text, 0, "Id", 18);
+    add(hwnd, Kind::Field, ID_ENTRY_ID, "", 24);
+    add_in(hwnd, Kind::Text, 0, "Volume", 18, Container);
+    add_in(hwnd, Kind::Field, ID_VOLUME, "", 24, Container);
+    add_in(
+        hwnd,
+        Kind::Browse,
+        ID_VOLUME_BROWSE,
+        "Browse…",
+        24,
+        Container,
+    );
+    add_in(hwnd, Kind::Text, 0, "Password", 18, Container);
+    add_in(hwnd, Kind::Edit, ID_PASSWORD, "", 24, Container);
+    add_in(hwnd, Kind::Text, 0, "Type It Again", 18, Container);
+    add_in(hwnd, Kind::Edit, ID_CONFIRM, "", 24, Container);
+    add_in(hwnd, Kind::Text, 0, "Keyfile", 18, Container);
+    add_in(hwnd, Kind::Field, ID_KEYFILE, "", 24, Container);
+    add_in(
+        hwnd,
+        Kind::Browse,
+        ID_KEYFILE_BROWSE,
+        "Browse…",
+        24,
+        Container,
+    );
+    add_in(hwnd, Kind::Text, 0, "PIM", 18, Container);
+    add_in(hwnd, Kind::Field, ID_PIM, "", 24, Container);
+    add_in(hwnd, Kind::Text, 0, "Hash", 18, Container);
+    add_in(hwnd, Kind::Combo, ID_HASH, "", 24, Container);
+    add_in(hwnd, Kind::Text, 0, "Value", 18, Generic);
+    add_in(hwnd, Kind::Edit, ID_VALUE, "", 24, Generic);
+    add(hwnd, Kind::Text, 0, "Notes", 18);
+    add(hwnd, Kind::Notes, ID_NOTES, "", 52);
+}
+
+fn fill_combo(hwnd: HWND, id: i32, items: &[&str]) {
+    let Some(combo) = control(hwnd, id) else {
+        return;
+    };
+    for item in items {
+        let text = HSTRING::from(*item);
+        // SAFETY: adding a NUL-terminated string to our own combo box, which
+        // copies it.
+        unsafe {
+            SendMessageW(
+                combo,
+                CB_ADDSTRING,
+                None,
+                Some(LPARAM(text.as_ptr() as isize)),
+            )
+        };
+    }
+    // SAFETY: selecting the first item of our own combo box.
+    unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(0)), None) };
+}
+
+fn selected(hwnd: HWND, id: i32) -> usize {
+    control(hwnd, id).map_or(0, |c| {
+        // SAFETY: asking our own combo box for its selection.
+        let i = unsafe { SendMessageW(c, CB_GETCURSEL, None, None) }.0;
+        usize::try_from(i).unwrap_or(0)
+    })
+}
+
 fn add(hwnd: HWND, kind: Kind, id: i32, text: &str, height: i32) -> HWND {
+    add_in(hwnd, kind, id, text, height, Group::All)
+}
+
+fn add_in(hwnd: HWND, kind: Kind, id: i32, text: &str, height: i32, group: Group) -> HWND {
     let (class, style, ex) = match kind {
         Kind::Text => (w!("STATIC"), WINDOW_STYLE(0), WINDOW_EX_STYLE(0)),
         Kind::Edit => (
@@ -384,6 +582,32 @@ fn add(hwnd: HWND, kind: Kind, id: i32, text: &str, height: i32) -> HWND {
             w!("EDIT"),
             WS_TABSTOP | WINDOW_STYLE((ES_MULTILINE | ES_READONLY) as u32),
             WS_EX_CLIENTEDGE,
+        ),
+        Kind::Field => {
+            let number = if id == ID_PIM { ES_NUMBER } else { 0 };
+            (
+                w!("EDIT"),
+                WS_TABSTOP | WS_BORDER | WINDOW_STYLE((ES_AUTOHSCROLL | number) as u32),
+                WS_EX_CLIENTEDGE,
+            )
+        }
+        Kind::Notes => (
+            w!("EDIT"),
+            WS_TABSTOP
+                | WS_BORDER
+                | WS_VSCROLL
+                | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32),
+            WS_EX_CLIENTEDGE,
+        ),
+        Kind::Combo => (
+            w!("COMBOBOX"),
+            WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+            WINDOW_EX_STYLE(0),
+        ),
+        Kind::Browse => (
+            w!("BUTTON"),
+            WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            WINDOW_EX_STYLE(0),
         ),
         Kind::Check => (
             w!("BUTTON"),
@@ -427,6 +651,7 @@ fn add(hwnd: HWND, kind: Kind, id: i32, text: &str, height: i32) -> HWND {
             hwnd: child,
             kind,
             height,
+            group,
         })
     });
     child
@@ -446,34 +671,63 @@ fn layout(hwnd: HWND, suggested: Option<RECT>) {
             ],
             None => [HFONT::default(); 2],
         };
-        ((s.controls.clone(), s.font, s.mono), old)
+        (
+            (s.controls.clone(), s.font, s.mono, s.mode, s.container),
+            old,
+        )
     }) else {
         return;
     };
-    let (controls, font, mono) = controls;
+    let (controls, font, mono, mode, container) = controls;
     let px = |dip: i32| dip * dpi as i32 / 96;
 
-    const WIDTH: i32 = 380;
+    let width: i32 = if mode == Mode::Add { 440 } else { 380 };
     const MARGIN: i32 = 14;
     const BUTTON: i32 = 88;
+    const BROWSE: i32 = 88;
+    let shows = |c: &Control| match c.group {
+        Group::All => true,
+        Group::Container => container,
+        Group::Generic => !container,
+    };
+    for c in &controls {
+        // SAFETY: showing or hiding our own child control.
+        let _ = unsafe { ShowWindow(c.hwnd, if shows(c) { SW_SHOW } else { SW_HIDE }) };
+    }
+    let shown: Vec<Control> = controls
+        .iter()
+        .filter(|c| c.kind != Kind::Button && shows(c))
+        .copied()
+        .collect();
     let mut y = MARGIN;
-    for c in controls.iter().filter(|c| c.kind != Kind::Button) {
-        let gap = if c.kind == Kind::Edit || c.kind == Kind::Key {
-            8
-        } else {
+    let mut i = 0;
+    while i < shown.len() {
+        let c = shown[i];
+        let gap = if matches!(c.kind, Kind::Text | Kind::Check) {
             2
+        } else {
+            8
         };
-        place(
-            c.hwnd,
-            px(MARGIN),
-            px(y),
-            px(WIDTH - 2 * MARGIN),
-            px(c.height),
-        );
+        // A Browse button shares its field's row and middle line.
+        let beside = shown.get(i + 1).filter(|n| n.kind == Kind::Browse);
+        let full = width - 2 * MARGIN;
+        let w = if beside.is_some() {
+            full - BROWSE - 8
+        } else {
+            full
+        };
+        // A drop-down list's height includes its open list.
+        let h = if c.kind == Kind::Combo { 200 } else { c.height };
+        place(c.hwnd, px(MARGIN), px(y), px(w), px(h));
+        if let Some(b) = beside {
+            place(b.hwnd, px(MARGIN + w + 8), px(y), px(BROWSE), px(c.height));
+            i += 1;
+        }
         y += c.height + gap;
+        i += 1;
     }
     y += 4;
-    let mut x = WIDTH - MARGIN - BUTTON;
+    let mut x = width - MARGIN - BUTTON;
     for c in controls.iter().rev().filter(|c| c.kind == Kind::Button) {
         place(c.hwnd, px(x), px(y), px(BUTTON), px(26));
         x -= BUTTON + 8;
@@ -498,7 +752,7 @@ fn layout(hwnd: HWND, suggested: Option<RECT>) {
     let mut rect = RECT {
         left: 0,
         top: 0,
-        right: px(WIDTH),
+        right: px(width),
         bottom: px(height),
     };
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
@@ -598,7 +852,7 @@ fn apply_theme(hwnd: HWND) {
         // change makes Windows redraw the edge.
         unsafe {
             match c.kind {
-                Kind::Button => {
+                Kind::Button | Kind::Browse => {
                     let button = if dark {
                         BS_OWNERDRAW
                     } else if GetDlgCtrlID(c.hwnd) == ID_OK {
@@ -614,7 +868,15 @@ fn apply_theme(hwnd: HWND) {
                         Some(LPARAM(1)),
                     );
                 }
-                Kind::Edit | Kind::Key => {
+                Kind::Combo => {
+                    let theme = if dark {
+                        w!("DarkMode_CFD")
+                    } else {
+                        PCWSTR::null()
+                    };
+                    let _ = SetWindowTheme(c.hwnd, theme, PCWSTR::null());
+                }
+                Kind::Edit | Kind::Key | Kind::Field | Kind::Notes => {
                     let edge = WS_EX_CLIENTEDGE.0 as isize;
                     let ex = GetWindowLongPtrW(c.hwnd, GWL_EXSTYLE);
                     let ex = if dark { ex & !edge } else { ex | edge };
@@ -649,7 +911,9 @@ fn apply_theme(hwnd: HWND) {
 fn control_colours(msg: u32, dc: HDC, control: HWND) -> LRESULT {
     let brushes = crate::theme::brushes();
     // SAFETY: GetDlgCtrlID on a child handle Windows passed us.
-    let raised = msg == WM_CTLCOLOREDIT || unsafe { GetDlgCtrlID(control) } == ID_PASSWORD;
+    let raised = msg == WM_CTLCOLOREDIT
+        || msg == WM_CTLCOLORLISTBOX
+        || unsafe { GetDlgCtrlID(control) } == ID_PASSWORD;
     let (colour, brush) = if raised {
         (crate::theme::SURFACE, brushes.surface)
     } else {
@@ -764,16 +1028,23 @@ fn set_check(hwnd: HWND, id: i32, on: bool) {
 
 /// Reads a password field into a secret and clears the field.
 fn take_secret(hwnd: HWND, id: i32) -> SecretString {
+    read_secret(hwnd, id, true)
+}
+
+/// Reads a field into a secret, clearing the field if `clear`.
+fn read_secret(hwnd: HWND, id: i32, clear: bool) -> SecretString {
     let Some(field) = control(hwnd, id) else {
         return SecretString::from(String::new());
     };
     // SAFETY: reading our own edit control into a buffer one longer than its
-    // text, then clearing it.
+    // text, then clearing it if asked.
     let units = unsafe {
         let len = GetWindowTextLengthW(field).max(0) as usize;
         let mut buf = Zeroizing::new(vec![0u16; len + 1]);
         let got = GetWindowTextW(field, &mut buf).max(0) as usize;
-        let _ = SetWindowTextW(field, w!(""));
+        if clear {
+            let _ = SetWindowTextW(field, w!(""));
+        }
         buf.truncate(got);
         buf
     };
@@ -787,6 +1058,87 @@ fn take_secret(hwnd: HWND, id: i32) -> SecretString {
         text.push(c.unwrap_or(char::REPLACEMENT_CHARACTER));
     }
     SecretString::from(text)
+}
+
+/// A plain field's text, trimmed.
+fn text_of(hwnd: HWND, id: i32) -> String {
+    let Some(field) = control(hwnd, id) else {
+        return String::new();
+    };
+    // SAFETY: reading our own control into a buffer one longer than its text.
+    let text = unsafe {
+        let len = GetWindowTextLengthW(field).max(0) as usize;
+        let mut buf = vec![0u16; len + 1];
+        let got = GetWindowTextW(field, &mut buf).max(0) as usize;
+        String::from_utf16_lossy(&buf[..got])
+    };
+    text.trim().to_string()
+}
+
+/// What the add window's fields hold now. Nothing is cleared: the window
+/// keeps them until the agent closes it or clears the passwords.
+fn new_entry(hwnd: HWND, container: bool) -> NewEntry {
+    let kind = if container {
+        NewEntryKind::Container {
+            volume: text_of(hwnd, ID_VOLUME),
+            password: read_secret(hwnd, ID_PASSWORD, false),
+            confirm: read_secret(hwnd, ID_CONFIRM, false),
+            keyfile: text_of(hwnd, ID_KEYFILE),
+            pim: text_of(hwnd, ID_PIM),
+            hash: HASHES.get(selected(hwnd, ID_HASH)).and_then(|(_, v)| *v),
+        }
+    } else {
+        NewEntryKind::GenericSecret {
+            value: read_secret(hwnd, ID_VALUE, false),
+        }
+    };
+    NewEntry {
+        id: text_of(hwnd, ID_ENTRY_ID),
+        notes: read_secret(hwnd, ID_NOTES, false),
+        kind,
+    }
+}
+
+/// Browse: the shell's file dialog, its choice put in the field.
+fn browse(hwnd: HWND, field: i32, title: &str) {
+    match pick_file(hwnd, title) {
+        Ok(Some(path)) => {
+            if let Some(c) = control(hwnd, field) {
+                // SAFETY: setting our own edit control's text.
+                let _ = unsafe { SetWindowTextW(c, &HSTRING::from(path)) };
+            }
+        }
+        Ok(None) => {}
+        Err(e) => set_status(
+            VaultWindow(hwnd),
+            &format!("The file dialog couldn't open ({e}). Type the path instead."),
+            false,
+        ),
+    }
+}
+
+/// A file chosen in the shell's dialog, or `None` when it was cancelled. The
+/// dialog is modal to `owner` and runs its own message loop; no state is
+/// borrowed across it.
+fn pick_file(owner: HWND, title: &str) -> windows::core::Result<Option<String>> {
+    // SAFETY: COM is initialised on this (the UI) thread by `tray::run`; the
+    // dialog is a fresh in-process object, and the path it returns is freed
+    // with CoTaskMemFree as documented.
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let options = dialog.GetOptions()?;
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST)?;
+        dialog.SetTitle(&HSTRING::from(title))?;
+        if dialog.Show(Some(owner)).is_err() {
+            // Cancelled, or closed: nothing chosen.
+            return Ok(None);
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = name.to_string();
+        CoTaskMemFree(Some(name.0.cast()));
+        Ok(path.ok())
+    }
 }
 
 /// Queues an event and tells the tray's window to look.
@@ -842,7 +1194,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(1)
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN if crate::theme::is_dark() => {
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX
+            if crate::theme::is_dark() =>
+        {
             control_colours(msg, HDC(wparam.0 as *mut _), HWND(lparam.0 as *mut _))
         }
         WM_DRAWITEM => {
@@ -880,6 +1234,40 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     post(tray, VaultWindowEvent::Cancelled);
                     close(VaultWindow(hwnd));
                 }
+                (Mode::Add, ID_TYPE) if code == CBN_SELCHANGE => {
+                    let container = selected(hwnd, ID_TYPE) == 0;
+                    with_state(hwnd, |s| s.container = container);
+                    // Nothing secret stays in fields that are hidden now.
+                    let hidden: &[i32] = if container {
+                        &[ID_VALUE]
+                    } else {
+                        &[ID_PASSWORD, ID_CONFIRM]
+                    };
+                    for &id in hidden {
+                        if let Some(c) = control(hwnd, id) {
+                            // SAFETY: clearing our own edit control.
+                            let _ = unsafe { SetWindowTextW(c, w!("")) };
+                        }
+                    }
+                    let mut at = RECT::default();
+                    // SAFETY: our own window's place, kept while it resizes.
+                    let _ = unsafe { GetWindowRect(hwnd, &mut at) };
+                    layout(hwnd, Some(at));
+                }
+                (Mode::Add, ID_VOLUME_BROWSE) if code == BN_CLICKED => {
+                    browse(hwnd, ID_VOLUME, "Choose the Volume");
+                }
+                (Mode::Add, ID_KEYFILE_BROWSE) if code == BN_CLICKED => {
+                    browse(hwnd, ID_KEYFILE, "Choose the Keyfile");
+                }
+                (Mode::Add, ID_OK) => {
+                    let container = with_state(hwnd, |s| s.container).unwrap_or(true);
+                    post(tray, VaultWindowEvent::AddEntry(new_entry(hwnd, container)));
+                }
+                (Mode::Add, ID_CANCEL) => {
+                    post(tray, VaultWindowEvent::AddCancelled);
+                    close(VaultWindow(hwnd));
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -889,6 +1277,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 Mode::Recovery if !checked(hwnd, ID_WRITTEN) => {}
                 Mode::Recovery => {
                     post(tray, VaultWindowEvent::RecoveryKeyDone);
+                    close(VaultWindow(hwnd));
+                }
+                Mode::Add => {
+                    post(tray, VaultWindowEvent::AddCancelled);
                     close(VaultWindow(hwnd));
                 }
                 _ => {

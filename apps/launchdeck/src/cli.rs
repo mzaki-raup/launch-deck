@@ -1,7 +1,7 @@
 //! The command line (DESIGN §3). M0 has `--data-dir`, `--agent`,
 //! `--version`, `--help` and `--self-test`, and M1 adds `--autostart`,
 //! `--safe-mode`, and the two options only the supervisor gives the agent,
-//! `--heartbeat` and `--restarted`; the other roles arrive with the
+//! `--heartbeat` and `--restarted`, and `--vault-add`; the other roles arrive with the
 //! milestone that builds them. An unknown option is named, never ignored.
 
 use std::path::PathBuf;
@@ -19,6 +19,8 @@ pub enum Mode {
     Version,
     Help,
     SelfTest,
+    /// Asks the running agent to open its add-entry window (FEAT-0033).
+    VaultAdd,
     /// Debug builds only: a deliberate panic after logging starts, to check
     /// the crash report by hand (FEAT-0003).
     #[cfg(debug_assertions)]
@@ -46,6 +48,7 @@ Usage: LaunchDeck.exe [option] [--data-dir <folder>]
   --autostart          As (none), after the start delay; what Start with Windows runs
   --safe-mode          With (none) or --agent: nothing runs unless you start it
   --self-test          Check the data folder, the config and logging; no window
+  --vault-add          Open the running Launch Deck's window for adding a vault entry
   --version            Print the version
   --help               Print this help
   --data-dir <folder>  Use this data folder instead of LaunchDeckData beside the exe
@@ -70,6 +73,7 @@ where
             "--version" => Mode::Version,
             "--help" | "-h" | "/?" => Mode::Help,
             "--self-test" => Mode::SelfTest,
+            "--vault-add" => Mode::VaultAdd,
             #[cfg(debug_assertions)]
             "--debug-panic" => Mode::DebugPanic,
             "--safe-mode" => {
@@ -111,6 +115,12 @@ where
     if safe_mode && !matches!(mode, Mode::Default | Mode::Agent | Mode::Autostart) {
         return Err(format!("--safe-mode can't be used with {}", flag(mode)));
     }
+    if mode == Mode::VaultAdd && data_dir.is_some() {
+        return Err(
+            "--data-dir can't be used with --vault-add: the running Launch Deck uses its own data folder"
+                .into(),
+        );
+    }
     if (heartbeat.is_some() || restarted) && mode != Mode::Agent {
         return Err(
             "--heartbeat and --restarted are given by the supervisor to --agent only".into(),
@@ -133,6 +143,7 @@ fn flag(mode: Mode) -> &'static str {
         Mode::Version => "--version",
         Mode::Help => "--help",
         Mode::SelfTest => "--self-test",
+        Mode::VaultAdd => "--vault-add",
         #[cfg(debug_assertions)]
         Mode::DebugPanic => "--debug-panic",
     }
@@ -199,6 +210,23 @@ mod tests {
         assert_eq!(
             err(&["--agent", "--heartbeat"]),
             "--heartbeat needs a pipe after it"
+        );
+    }
+
+    #[test]
+    fn vault_add_hands_over_and_takes_no_data_folder() {
+        assert_eq!(ok(&["--vault-add"]).mode, Mode::VaultAdd);
+        assert_eq!(
+            err(&["--vault-add", "--data-dir", r"D:\x"]),
+            "--data-dir can't be used with --vault-add: the running Launch Deck uses its own data folder"
+        );
+        assert_eq!(
+            err(&["--vault-add", "--safe-mode"]),
+            "--safe-mode can't be used with --vault-add"
+        );
+        assert_eq!(
+            err(&["--agent", "--vault-add"]),
+            "--agent and --vault-add can't be used together"
         );
     }
 
