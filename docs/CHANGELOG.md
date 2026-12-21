@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 ## Unreleased
 
 - The drive-letter share test checks its outcome before its time and prints the time when it's over, so a slow run on a busy runner says which case it was (BUG-0003)
+- The activity log records every tray-menu close (an item chosen or not, and whether the window came forward) and a shell that refuses the tray icon's version 4, so a lost Open Settings click can be traced (BUG-0002)
 - `--vault-add`: asks the running agent to open its Add a Vault Entry window (container or generic secret; keyfile read by the agent, at most 1 MiB; an id already used is refused), after unlocking or creating the vault when needed; with no agent running it says so and exits 1. The UI thread now initialises COM for the window's file dialog (FEAT-0033)
 - `tools/perf-smoke`: starts a release `LaunchDeck.exe` with ten jobs and the vault unlocked, measures the agent's private working set and CPU for 60 s, and fails above DESIGN §15's budget + 20 %; it runs in CI on both forges (FEAT-0032)
 - The daily error digest: at start and daily at `digest_time`, failures of today and yesterday grouped by job type, as one tray notification; nothing to report shows nothing (FEAT-0031)

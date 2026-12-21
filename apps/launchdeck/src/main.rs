@@ -674,6 +674,25 @@ fn ui_event_text(event: &UiEvent) -> &'static str {
     match event {
         UiEvent::IconShown => "tray icon shown",
         UiEvent::StaleIconRemoved => "removed a previous run's tray icon",
+        UiEvent::IconVersionRefused => {
+            "the shell refused the tray icon's version 4: a right-click may not open the menu"
+        }
+        UiEvent::MenuClosed {
+            chose: true,
+            came_forward: true,
+        } => "tray menu: an item chosen",
+        UiEvent::MenuClosed {
+            chose: true,
+            came_forward: false,
+        } => "tray menu: an item chosen, but the window didn't come forward",
+        UiEvent::MenuClosed {
+            chose: false,
+            came_forward: true,
+        } => "tray menu closed with nothing chosen",
+        UiEvent::MenuClosed {
+            chose: false,
+            came_forward: false,
+        } => "tray menu closed with nothing chosen, and the window didn't come forward",
         UiEvent::OpenSettings => "open settings (placeholder until M3)",
         UiEvent::PauseChanged(_) => "pause all changed",
         UiEvent::SecondLaunch => "a second launch handed over",

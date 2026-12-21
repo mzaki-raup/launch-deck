@@ -110,6 +110,9 @@ thread_local! {
     /// The Run Job items' labels while a menu is open, for the dark menu's
     /// drawing.
     static MENU_JOBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The shell refused `NOTIFYICON_VERSION_4` the last time the icon was
+    /// added: right-clicks would then come as `WM_RBUTTONUP` (BUG-0002).
+    static VERSION_REFUSED: Cell<bool> = const { Cell::new(false) };
     /// The pipe to the supervisor, written by the heartbeat timer. It touches
     /// no other state, so it runs while a handler is busy too: an open menu
     /// isn't a hang.
@@ -170,6 +173,15 @@ pub enum UiEvent {
     IconShown,
     /// A dead run's icon was removed at start.
     StaleIconRemoved,
+    /// The shell refused the icon's version 4, under which a right-click
+    /// opens the menu (BUG-0002).
+    IconVersionRefused,
+    /// The tray menu closed: whether an item was chosen, and whether the
+    /// agent's window came forward for it (BUG-0002).
+    MenuClosed {
+        chose: bool,
+        came_forward: bool,
+    },
     OpenSettings,
     PauseChanged(bool),
     /// A second launch handed over to this one.
@@ -582,7 +594,8 @@ fn add_icon(hwnd: HWND, tooltip: &str, modify: bool, (safe, errors): (bool, bool
         let mut version = icon_data(hwnd);
         version.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         // SAFETY: as above; only the version is read.
-        let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &version) };
+        let set = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &version) }.as_bool();
+        VERSION_REFUSED.set(!set);
     }
     if let Some(icon) = own_icon {
         // SAFETY: the shell keeps its own copy of the icon, so ours can go.
@@ -873,6 +886,9 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             }
             if add_icon(hwnd, &tooltip_text(state), false, badges(state)) {
                 send(hwnd, state, UiEvent::IconShown);
+                if VERSION_REFUSED.get() {
+                    send(hwnd, state, UiEvent::IconVersionRefused);
+                }
             }
             let _ = std::fs::write(&state.state_file, (hwnd.0 as isize).to_string());
             // SAFETY: registering our own window for session notifications.
@@ -994,6 +1010,9 @@ fn handle(hwnd: HWND, state: &mut State, msg: u32, wparam: WPARAM, lparam: LPARA
             // Explorer restarted: the icon is gone and must be added again.
             if add_icon(hwnd, &tooltip_text(state), false, badges(state)) {
                 send(hwnd, state, UiEvent::IconShown);
+                if VERSION_REFUSED.get() {
+                    send(hwnd, state, UiEvent::IconVersionRefused);
+                }
             }
             LRESULT(0)
         }
@@ -1061,9 +1080,9 @@ fn show_menu(hwnd: HWND, state: &mut State) {
     // SAFETY: the classic tray-menu sequence: our window comes forward so the
     // menu closes when focus leaves, the menu returns the chosen id, and a
     // WM_NULL afterwards stops a second click being swallowed.
-    let chosen = unsafe {
+    let (chosen, came_forward) = unsafe {
         let _ = GetCursorPos(&mut at);
-        let _ = SetForegroundWindow(hwnd);
+        let came_forward = SetForegroundWindow(hwnd).as_bool();
         let id = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON,
@@ -1075,7 +1094,7 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         );
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
-        id.0 as usize
+        (id.0 as usize, came_forward)
     };
     MENU_JOBS.take();
     let font = MENU_FONT.replace(HFONT::default());
@@ -1083,6 +1102,14 @@ fn show_menu(hwnd: HWND, state: &mut State) {
         // SAFETY: the menu is gone, so nothing draws with its font any more.
         let _ = unsafe { DeleteObject(HGDIOBJ(font.0)) };
     }
+    send(
+        hwnd,
+        state,
+        UiEvent::MenuClosed {
+            chose: chosen != 0,
+            came_forward,
+        },
+    );
     match chosen {
         MENU_OPEN_SETTINGS => open_settings(hwnd, state),
         MENU_PAUSE_ALL => {

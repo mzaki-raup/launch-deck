@@ -697,7 +697,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - **Notes:** `Condvar::wait` and `wait_timeout` may return with no notify (std documents spurious wake-ups). The thread then read the clock and planned again with nothing due: harmless for runs, but a wake-up the budget forbids (DESIGN §15), and the existing test caught it now and then. **Gate, 2026-12-19:** all five commands exit 0 (339 passed / 6 ignored). Completed 2026-12-19.
 
 ### BUG-0002 · An Open Settings click from the tray menu didn't reach the agent once
-- **State:** Pending · **Spec:** docs/DESIGN.md §5.5 · docs/specs/notifications.md · ADR-028 · **Milestone:** M1
+- **State:** In-Progress · **Spec:** docs/DESIGN.md §5.5 · docs/specs/notifications.md · ADR-028 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Source:** FEAT-0031's app check, 2026-12-19
 - [ ] Test: reproduce it: Open Settings from the menu, repeated, with the log open; first find the conditions
@@ -706,6 +706,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
 - [ ] App: `--data-dir ./tmp-data`: Open Settings from the menu opens the box every time
 - [ ] Docs: CHANGELOG · GOTCHAS
 - **Notes:** The owner chose Open Settings once and nothing was logged ("open settings" is logged at once by the handler), and afterwards no menu and no box of the agent's was open. Minutes before, Run Job from the same menu worked, and minutes after, a double-click posted to the agent's window opened the box. Suspects (guesses): the right-click path is new in FEAT-0031 (`NOTIFYICON_VERSION_4`, `WM_CONTEXTMENU`, `WM_RBUTTONUP` no longer handled), and `add_icon` ignores the result of `NIM_SETVERSION`: if the shell refused version 4, a right-click would come as `WM_RBUTTONUP` and open nothing, though Run Job worked from the same icon. Or the menu closed without a choice. `launchdeck-platform-win` has no logging, so a refused version can't be logged there without a new dependency (ADR); it can be handed to the agent instead.
+  - **2026-12-21, logging added so the next occurrence names its case:** the tray hands the agent a `UiEvent` when the shell refuses `NIM_SETVERSION` (logged "the shell refused the tray icon's version 4…") and one every time the menu closes, saying whether an item was chosen and whether `SetForegroundWindow` brought the window forward (logged "tray menu: …"). No new dependency: the agent logs them. A reproduction run on `tmp-data\bug-0002` (owner, 2026-12-21): version 4 accepted; ten Open Settings choices, each logged as chosen with the window forward and followed by "open settings", and the owner saw the box open all ten times. The bug didn't reproduce. Gate green with the logging (355 passed / 6 ignored); the Gate box waits for the fix. **Open:** Test until it recurs with the log in place; then the Fix and App boxes.
 
 ### BUG-0003 · The drive-letter share test took over 1 s on GitHub's hosted runner
 - **State:** In-Progress · **Spec:** docs/DESIGN.md §5.2 · ADR-025 · **Milestone:** M1
