@@ -541,12 +541,12 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - **App box closed 2026-12-21** (debug build, scratch folder `tmp-data\app-check`): with `at_startup` and no letter, the owner's share connected at start with Windows' saved credential and no prompt (903 ms, then 4 ms on a second start), and a startup job depending on it ran after it. In a clean run, tray **Exit** chosen by the owner logged "disconnected" and `net use` was empty. In the run before, where I killed the agent after the connect, the restarted agent found the share already connected and left it at Exit, as spec §4.6 says; I disconnected that one by hand. Still not seen in the app: a share at a drive letter, each refusal by Windows, open files at Exit, a disconnect job (all tested). Completed 2026-12-21.
 
 ### FEAT-0028 · Script macros: runtimes and interpreter resolution
-- **State:** In-Progress · **Spec:** docs/specs/scripts.md · docs/DESIGN.md §9.1 · ADR-034 · ROADMAP Q26, Q53, Q54 · **Milestone:** M1
+- **State:** Completed · **Spec:** docs/specs/scripts.md · docs/DESIGN.md §9.1 · ADR-034 · ROADMAP Q26, Q53, Q54 · **Milestone:** M1
 - **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0022, FEAT-0024
 - [x] `launchdeck-macro` joins the workspace: every runtime in §9.1, with interpreter resolution
 - [x] Scripts run through the FEAT-0022 helper, with the job's timeout and captured output
-- [ ] "Run as admin" goes through `runas`, and the UAC prompt shows every time
+- [x] "Run as admin" goes through `runas`, and the UAC prompt shows every time
 - [x] Test: interpreter resolution for each runtime; a timeout kills the tree; output capture
 - [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
 - [x] App: `--data-dir ./tmp-data` — one script per runtime that is installed here runs from a job; missing runtimes give a clear error
@@ -560,6 +560,7 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - **Known and left:** Exit waits while a UAC prompt is open (question 55). The rules files still say every child runs in a Job Object with a timeout; ADR-034 and §4.6 are the two exceptions, and the rules are the owner's to edit.
   - **Open: the run-as-admin box.** The code path up to the prompt is tested only for "nothing is asked once exiting"; a test can't open a UAC prompt, and answering one is the owner's. To check: a job with `run_as_admin = true` shows the prompt on every run, Yes runs it and records the exit code, No records "the UAC prompt was declined".
   - Not built here: checking the interpreter when a job is saved (the settings app, M3).
+  - **Run-as-admin box closed 2026-12-21** (debug build, scratch folder `tmp-data\admin-check`, one `batch` job with `run_as_admin = true` whose file runs `net session` and exits 0 only when elevated, 9 otherwise): the owner started it twice from the tray's Run Job menu. A UAC prompt showed both times. Answered Yes, `admin.bat (as admin) exited with code 0 after 1918 ms` and the run was `success`, so it ran elevated; answered No, `the UAC prompt was declined` and the run failed for good after 1 attempt, not retried. Not seen in the app: a scheduled run as admin, the timeout, and Exit while the prompt is open (question 55). Completed 2026-12-21.
 
 ### FEAT-0029 · The startup sequence, the startup journal and Start with Windows
 - **State:** In-Progress · **Spec:** docs/specs/startup.md · docs/DESIGN.md §12 · ADR-004 · ADR-035 · ROADMAP Q56, Q57, Q58 · **Milestone:** M1
