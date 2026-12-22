@@ -60,7 +60,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning:
 - The secret-leak test (FEAT-0021): the real exe's self-test and a crash report, with every log category at `trace`, searched for any `test-password-` fixture as UTF-8 and UTF-16LE; the self-test now starts logging before its vault check
 - Dark, Light and System themes for the vault windows and the tray menu, dark by default (FEAT-0034): `[ui] theme` in `config.toml`; ROADMAP question 25 answered by the owner; ADR-032 accepted by the owner (documented Win32 calls only)
 - FEAT-0020's running-app check made with the owner (create, silent re-unlock, tray Lock Vault, Exit); FEAT-0019 completed
-- ROADMAP question 68 filed from the M1 exit review (2026-12-22): no way to change the master password in the app before M3
+- ROADMAP question 68 filed from the M1 exit review (2026-12-22) and answered by the owner: changing the master password counts by its library test in M1 and is exercised in the app in M3
 - FEAT-0020's remaining app checks made with the owner (2026-12-22): a PC with no saved key asks once, Unlock Vault… after a tray lock, and forgetting this PC; FEAT-0034's unlock window seen in light
 - Unlock on this PC and the vault windows (FEAT-0020): DPAPI wraps the vault key per PC and user; the agent asks to create or unlock only when a job uses a vault entry, otherwise the tray offers Create Vault… / Unlock Vault…; Lock Vault in the tray; auto-lock on idle input, Windows lock and sleep, with a silent re-unlock only after a lock the agent made; a `[vault]` section in `config.toml`; the vault body lists remembered PCs; a `vault` log; the agent is per-monitor DPI aware
 - ADR-031 accepted by the owner: the short-lived `vault-worker` thread for unlocking
