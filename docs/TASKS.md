@@ -756,14 +756,15 @@ Started by the owner on 2026-12-15 while M0 (v0.0.1) is still open, on `feat/m1-
   - The owner's real files are never copied into the repository as fixtures.
 
 ### FEAT-0035 · The `network_name` condition
-- **State:** Pending · **Spec:** docs/DESIGN.md §4.3 · docs/specs/scheduler.md §5.3 · ROADMAP Q31
+- **State:** Completed · **Spec:** docs/DESIGN.md §4.3 · docs/specs/scheduler.md §5.3 · ROADMAP Q31
+- **Branch:** feat/m1-job-engine
 - **Depends on:** FEAT-0023
-- [ ] The connected networks' names from Windows' network list, in `launchdeck-platform-win`
-- [ ] The condition is true when one of them matches, ignoring case; `jobs.toml` accepts `network_name` again
-- [ ] Test: the rule over a fake probe; the loader accepts the key
-- [ ] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
-- [ ] App: `--data-dir ./tmp-data` — a job with the current network's name fires, and one with another name is `skipped`
-- [ ] Docs: DESIGN §4.3 · docs/specs/jobs.md · docs/specs/scheduler.md · CHANGELOG
-- **Notes:** Filed 2026-12-17 from ROADMAP question 31: until this is built, a job that sets `network_name` is refused at load rather than loaded with a condition nothing checks.
+- [x] The connected networks' names from Windows' network list, in `launchdeck-platform-win`
+- [x] The condition is true when one of them matches, ignoring case; `jobs.toml` accepts `network_name` again
+- [x] Test: the rule over a fake probe; the loader accepts the key
+- [x] Gate: fmt · clippy -D warnings · test --workspace --locked -j 4 · deny check · --self-test
+- [x] App: `--data-dir ./tmp-data` — a job with the current network's name fires, and one with another name is `skipped`
+- [x] Docs: DESIGN §4.3 · docs/specs/jobs.md · docs/specs/scheduler.md · CHANGELOG
+- **Notes:** Filed 2026-12-17 from ROADMAP question 31: until this is built, a job that sets `network_name` is refused at load rather than loaded with a condition nothing checks. **Built 2026-12-22**, on `feat/m1-job-engine` at the owner's choice (backlog, not on the M1 list). The owner decided: the name is the profile name Windows' network list shows, not the Wi-Fi SSID; when Windows doesn't give the list the run is `skipped`; the loader test that asserted the refusal is replaced by one that the key loads and an empty name is refused. `system::network_names()` asks `INetworkListManager` for the connected networks, with COM set up and taken down around the call on the runner thread; one new `windows` feature, no new dependency, no ADR. **Tests:** the rule over a fake probe (a match in another case, another network, no network, no list, part of a name), the loader, and the Windows call made twice on one thread. **Gate:** fmt, clippy, 357 tests passed (6 ignored as before), deny, self-test, all exit 0. **App check, debug build on `tmp-data/network-check`:** a startup job naming this PC's Wi-Fi in another case ran, one naming the connected VPN (Tailscale) ran, and one naming another network was `skipped`, its reason listing the connected networks. **Review (`rust-reviewer`):** no must-fix. Left as they are: a failed list gives no error code in the log; one network whose name can't be read drops the whole list (the run is skipped); a name with a space at its end loads and never matches; the platform test depends on the PC's networks and passes when there is no list; the skip reason puts every connected network's name into the log and the run history (raised with the owner).
 
 Milestones M1–M5 are filed with `/milestone M<n> start` when they begin.

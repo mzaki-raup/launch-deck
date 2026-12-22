@@ -164,7 +164,7 @@ Checked when a trigger fires, all of them; the first false one records
 | `path_exists` | The path exists, after token expansion | |
 | `host_reachable` | A TCP connection to port 445 opens within 2 s | A host name or address; a path (`\\nas`, `nas/share`) is refused at load. Looking the name up comes before the 2 s and can take longer when DNS is slow |
 | `idle_for` | No keyboard or mouse input for at least that long | Windows' last-input time, as for auto-lock (Q21) |
-| `network_name` | Not built yet | Refused at load, naming FEAT-0035 (question 31) |
+| `network_name` | The PC is connected to a network of that name | The name Windows' network list shows (Settings › Network) for any connected network it lists, Wi-Fi or wired (a VPN counts when Windows lists it, as it did Tailscale in the app check); matched whole, whatever its case. With no network, or a list Windows didn't give, the run is `skipped`, saying which. An empty name is refused at load. The list is asked for on the runner thread, a COM call set up and taken down around it (FEAT-0035) |
 
 `path_exists` on a dead share and `host_reachable` can each block for
 seconds, so conditions are **never** checked on the scheduler thread. The
@@ -260,7 +260,8 @@ Built in FEAT-0023 and covered by tests: every schedule form and the cron
 parser, due times across daylight saving, month ends and time zones, the plan
 and its heap, missed times after a sleep (`once`, 10 s apart, and `skip`),
 pausing, re-planning on a clock notice, the scheduler thread, and the four
-conditions. `network_name` is refused at load.
+conditions. `network_name` was refused at load until FEAT-0035 built it
+(2026-12-22).
 
 Seen in the running agent on a scratch data folder: jobs due every minute
 fired on the minute, 7 to 15 ms late, and a false `path_exists` was logged as

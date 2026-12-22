@@ -152,7 +152,7 @@ The schedule forms, daylight saving, month ends, missed times and the scheduler 
 
 ### 4.3 Conditions and dependencies
 
-- **Conditions** are checked when a trigger fires: `on_ac_power`, `path_exists`, `host_reachable` (TCP connect to port 445 with a 2 s timeout), `idle_for` (`GetLastInputInfo`), and later `network_name` (refused at load until FEAT-0035 builds it, question 31). A failed condition records a `skipped` run with the reason — it is not an error and is not retried.
+- **Conditions** are checked when a trigger fires: `on_ac_power`, `path_exists`, `host_reachable` (TCP connect to port 445 with a 2 s timeout), `idle_for` (`GetLastInputInfo`), and `network_name` (a connected network's name as Windows' network list shows it, matched whatever its case; FEAT-0035, question 31). A failed condition records a `skipped` run with the reason — it is not an error and is not retried.
 - **Dependencies** (`depends_on = ["j-7f3a", "j-2b19"]`) name jobs by their stable `id`, never by `name`, so renaming a job never breaks a chain; the settings app shows and picks them by name. They gate a run until each named job has succeeded **in this session** (for `mount`) or **in its latest run** (for others). If a dependency failed for good, the dependent run is recorded as `blocked`, with the dependency named. A dependency that is running or waiting to retry is waited for; one that hasn't run in this session blocks at once (question 34). `warning` counts as success here and for `after`, a guard stop as failure (question 38).
 - The dependency graph is checked for cycles when `jobs.toml` loads; a cycle is a load error naming the jobs.
 

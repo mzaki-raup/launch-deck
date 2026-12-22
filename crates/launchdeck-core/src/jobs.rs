@@ -87,6 +87,8 @@ pub struct Conditions {
     pub path_exists: Option<String>,
     pub host_reachable: Option<String>,
     pub idle_for: Option<Duration>,
+    /// A network's name as Windows shows it; matched whatever its case.
+    pub network_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -489,12 +491,13 @@ fn check_job(
         None => Conditions::default(),
         Some(c) => {
             let c = c.get_ref();
-            if let Some(n) = &c.network_name {
-                // Refused, not loaded with a condition nothing checks (Q31).
+            if let Some(n) = &c.network_name
+                && n.get_ref().trim().is_empty()
+            {
                 return Err(at.error(
                     n.span(),
                     format!(
-                        "job '{id}': the network_name condition isn't built yet (FEAT-0035); this version can't use it"
+                        "job '{id}': network_name is a network's name as Windows shows it, like \"Home WiFi\", not an empty text"
                     ),
                 ));
             }
@@ -516,6 +519,7 @@ fn check_job(
                 path_exists: value(&c.path_exists),
                 host_reachable: value(&c.host_reachable),
                 idle_for: check_duration(at, &c.idle_for)?,
+                network_name: value(&c.network_name),
             }
         }
     };
@@ -1303,14 +1307,22 @@ triggers = [{ schedule = "daily at 09:00" }, { after = "j-share", outcome = "any
     }
 
     #[test]
-    fn network_name_is_refused_until_it_is_built() {
-        let text = format!(
-            "{THREE}\n[[job]]\nid = \"j-net\"\nname = \"Only at home\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\nconditions = {{ network_name = \"Home\" }}\n"
-        );
-        let (line, _, m) = err(&text);
+    fn network_name_loads_and_an_empty_one_is_refused() {
+        let job = |name: &str| {
+            format!(
+                "{THREE}\n[[job]]\nid = \"j-net\"\nname = \"Only at home\"\nkind = \"macro.script\"\nruntime = \"cmd\"\ncommand = \"echo\"\nconditions = {{ network_name = \"{name}\" }}\n"
+            )
+        };
+        let jobs = parse(&job("Home WiFi"), "jobs.toml").expect("loads").jobs;
+        let loaded = jobs.iter().find(|j| j.id == "j-net").expect("the job");
+        assert_eq!(loaded.conditions.network_name.as_deref(), Some("Home WiFi"));
+
+        let text = job(" ");
+        let (line, column, m) = err(&text);
         assert_eq!(line, text.lines().count());
+        assert!(column > 1, "{column}");
+        assert!(m.contains("job 'j-net'"), "{m}");
         assert!(m.contains("network_name"), "{m}");
-        assert!(m.contains("FEAT-0035"), "{m}");
     }
 
     #[test]

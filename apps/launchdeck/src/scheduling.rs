@@ -267,6 +267,10 @@ impl Probe for Windows {
     fn idle_time(&self) -> Option<std::time::Duration> {
         Some(system::idle_time())
     }
+
+    fn network_names(&self) -> Option<Vec<String>> {
+        system::network_names()
+    }
 }
 
 /// What a runner thread does with one attempt.

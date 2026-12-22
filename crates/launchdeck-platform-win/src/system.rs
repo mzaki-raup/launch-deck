@@ -1,17 +1,24 @@
 //! What the scheduler's conditions and the path tokens ask Windows
-//! (DESIGN §4.3, §10.4): mains power, idle time and the Desktop folder.
+//! (DESIGN §4.3, §10.4): mains power, idle time, the connected networks'
+//! names and the Desktop folder.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, RPC_E_CHANGED_MODE};
+use windows::Win32::Networking::NetworkListManager::{
+    INetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NetworkListManager,
+};
 use windows::Win32::Security::Authentication::Identity::{
     LsaFreeReturnBuffer, LsaGetLogonSessionData, SECURITY_LOGON_SESSION_DATA,
 };
 use windows::Win32::Security::{
     GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
@@ -31,6 +38,53 @@ pub fn on_ac_power() -> Option<bool> {
 /// How long since the last keyboard or mouse input in this session.
 pub fn idle_time() -> Duration {
     crate::tray::last_input_age()
+}
+
+/// The names of the networks this PC is connected to, as Windows' network
+/// list shows them (Settings › Network): the `network_name` condition
+/// (docs/specs/scheduler.md §5.3). Empty when none is connected; `None`
+/// when Windows didn't list them. Called on a runner thread: the call
+/// crosses to Windows' network list service and can take a moment.
+pub fn network_names() -> Option<Vec<String>> {
+    // SAFETY: COM is set up for this call on the calling thread and, when
+    // this call set it up, taken down again below, once.
+    let initialised = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // A thread that already has COM in another mode can still use it; that
+    // setup isn't ours to take down.
+    if initialised.is_err() && initialised != RPC_E_CHANGED_MODE {
+        return None;
+    }
+    let names = connected_networks();
+    if initialised.is_ok() {
+        // SAFETY: pairs with the successful CoInitializeEx above, after
+        // every COM object of this call was released.
+        unsafe { CoUninitialize() };
+    }
+    names
+}
+
+fn connected_networks() -> Option<Vec<String>> {
+    // SAFETY: COM is initialised on this thread; the class and interface
+    // are Windows' own network list manager.
+    let manager: INetworkListManager =
+        unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.ok()?;
+    // SAFETY: a valid interface; the flag asks for connected networks only.
+    let networks = unsafe { manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) }.ok()?;
+    let mut names = Vec::new();
+    loop {
+        let mut one = [None];
+        let mut fetched = 0u32;
+        // SAFETY: room for one interface, and a valid place for the count.
+        unsafe { networks.Next(&mut one, Some(&mut fetched)) }.ok()?;
+        let [Some(network)] = one else { break };
+        if fetched == 0 {
+            break;
+        }
+        // SAFETY: a valid interface from the enumerator; the name is an
+        // owned string freed when it drops.
+        names.push(unsafe { network.GetName() }.ok()?.to_string());
+    }
+    Some(names)
 }
 
 /// The user's Desktop folder, wherever it was redirected to. It isn't
@@ -103,6 +157,20 @@ mod tests {
         // mains or unknown, never battery.
         let _ = on_ac_power();
         assert!(idle_time() < Duration::from_secs(60 * 60 * 24 * 50));
+    }
+
+    #[test]
+    fn the_connected_networks_have_names() {
+        // Whatever this PC is connected to, and nothing at all is fine; a
+        // service account (CI) may get no list.
+        if let Some(names) = network_names() {
+            for name in names {
+                assert!(!name.trim().is_empty(), "a network with no name");
+            }
+        }
+        // A second call on the same thread works after the first took COM
+        // down again.
+        let _ = network_names();
     }
 
     #[test]

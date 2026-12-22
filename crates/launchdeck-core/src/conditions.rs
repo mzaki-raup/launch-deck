@@ -26,6 +26,9 @@ pub trait Probe {
     fn host_reachable(&self, host: &str) -> bool;
     /// How long since the last keyboard or mouse input.
     fn idle_time(&self) -> Option<Duration>;
+    /// The names of the networks the PC is connected to, as Windows shows
+    /// them. `None` when Windows didn't list them.
+    fn network_names(&self) -> Option<Vec<String>>;
 }
 
 /// The first condition that doesn't hold, as the reason the run is skipped.
@@ -75,7 +78,29 @@ pub fn first_unmet(
             None => return Some("Windows didn't say how long the PC has been idle".to_string()),
         }
     }
+    if let Some(wanted) = &conditions.network_name {
+        match probe.network_names() {
+            Some(names) if names.iter().any(|n| same_name(n, wanted)) => {}
+            Some(names) if names.is_empty() => {
+                return Some(format!(
+                    "the PC isn't connected to any network, and the job runs only on \"{wanted}\""
+                ));
+            }
+            Some(names) => {
+                return Some(format!(
+                    "the PC isn't connected to the network \"{wanted}\" (connected: {})",
+                    names.join(", ")
+                ));
+            }
+            None => return Some("Windows didn't list the connected networks".to_string()),
+        }
+    }
     None
+}
+
+/// Network names match whatever their case.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// Whether a TCP connection to `host` opens within `timeout` in all, over
@@ -105,6 +130,7 @@ mod tests {
     struct Pc {
         on_ac: Option<bool>,
         idle: Option<Duration>,
+        networks: Option<&'static [&'static str]>,
     }
 
     impl Probe for Pc {
@@ -120,15 +146,56 @@ mod tests {
         fn idle_time(&self) -> Option<Duration> {
             self.idle
         }
+        fn network_names(&self) -> Option<Vec<String>> {
+            self.networks
+                .map(|names| names.iter().map(|n| n.to_string()).collect())
+        }
     }
 
     const PC: Pc = Pc {
         on_ac: Some(true),
         idle: Some(Duration::from_secs(300)),
+        networks: Some(&["Home WiFi", "Lab VPN"]),
     };
 
     fn check(conditions: Conditions, pc: &Pc) -> Option<String> {
         first_unmet(&conditions, |p| p.replace("{LD_DRIVE}", "E:"), pc)
+    }
+
+    #[test]
+    fn a_network_name_matches_whatever_its_case() {
+        let named = |name: &str| Conditions {
+            network_name: Some(name.into()),
+            ..Conditions::default()
+        };
+        assert_eq!(check(named("Home WiFi"), &PC), None);
+        assert_eq!(check(named("home wifi"), &PC), None);
+        assert_eq!(check(named("LAB VPN"), &PC), None);
+        assert_eq!(
+            check(named("Office"), &PC).as_deref(),
+            Some(
+                "the PC isn't connected to the network \"Office\" (connected: Home WiFi, Lab VPN)"
+            )
+        );
+        // Part of a name isn't the name.
+        assert!(check(named("Home"), &PC).is_some());
+
+        let offline = Pc {
+            networks: Some(&[]),
+            ..PC
+        };
+        assert_eq!(
+            check(named("Home WiFi"), &offline).as_deref(),
+            Some("the PC isn't connected to any network, and the job runs only on \"Home WiFi\"")
+        );
+        let unknown = Pc {
+            networks: None,
+            ..PC
+        };
+        assert_eq!(
+            check(named("Home WiFi"), &unknown).as_deref(),
+            Some("Windows didn't list the connected networks")
+        );
     }
 
     #[test]
@@ -139,6 +206,7 @@ mod tests {
             path_exists: Some(r"{LD_DRIVE}\there".into()),
             host_reachable: Some("nas".into()),
             idle_for: Some(Duration::from_secs(300)),
+            network_name: Some("lab vpn".into()),
         };
         assert_eq!(check(all, &PC), None);
     }
@@ -181,6 +249,7 @@ mod tests {
         let unknown = Pc {
             on_ac: None,
             idle: None,
+            ..PC
         };
         // An unknown power state counts as mains.
         let mains = Conditions {
